@@ -13,6 +13,7 @@ import json
 import re
 import time
 from pathlib import Path
+from typing import Any
 from .native import approval_wait_module, owner, validate_origin
 from .payment_file import PrivateCard, PrivateFileRefused
 from .payment_browser import BindingRefused, Target, WriteRefused
@@ -43,6 +44,11 @@ class RetrievalRefused(ValueError):
         super().__init__("link_retrieval_refused")
         self.category = category if category in self.CATEGORIES else "producer_failed"
         self.exit_status = exit_status if type(exit_status) is int else None
+
+
+def _child_umask() -> dict[str, Any]:
+    """Keep producer output owner-only on POSIX; Windows inherits the inbox DACL."""
+    return {} if os.name == "nt" else {"umask": 0o077}
 
 
 def retrieve_card(command, request_id, output):
@@ -82,6 +88,7 @@ def retrieve_card(command, request_id, output):
             timeout=40,
             shell=False,
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+            **_child_umask(),
         )
         if result.returncode:
             raise RetrievalRefused("subprocess_exit", result.returncode)
