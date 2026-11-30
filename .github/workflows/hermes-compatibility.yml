@@ -6,6 +6,7 @@ on:
   pull_request:
     paths:
       - '.github/workflows/hermes-compatibility.yml'
+      - 'tests/test_bridge.py'
 
 permissions:
   contents: read
@@ -26,6 +27,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           path: plugin
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
           persist-credentials: false
       - name: Resolve latest published stable release or main
         id: upstream
