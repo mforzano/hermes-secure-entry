@@ -6,6 +6,7 @@ import threading
 import unittest
 import urllib.parse
 import urllib.request
+from types import SimpleNamespace
 from unittest.mock import patch
 from gateway.session_context import set_session_vars, clear_session_vars
 from hermes_constants import get_hermes_home, profile_name_for_home
@@ -80,8 +81,30 @@ class BridgeTests(unittest.TestCase):
         self.assertNotIn(value, reply)
         return token, page
 
+    def otp_supervisor(self, url, evaluate):
+        page_session = 'synthetic-page-session'
+        checked_session = False
+
+        def current_page_session():
+            nonlocal checked_session
+            checked_session = True
+            return page_session
+
+        def evaluate_runtime(expr, *, session_id=None, await_promise=None):
+            # Older hosts evaluate without keywords. Hosts that inspect the
+            # session must pin every inspection, fill and cleanup to it.
+            if checked_session or session_id is not None or await_promise is not None:
+                self.assertEqual(session_id, page_session)
+                self.assertIs(await_promise, False)
+            return evaluate(expr)
+
+        return SimpleNamespace(
+            focus_page=lambda origin, *, accept: {'ok': True, 'url': url, 'session_id': page_session},
+            current_page_session=current_page_session,
+            evaluate_runtime=evaluate_runtime,
+        )
+
     def test_http_code_reaches_registered_native_handler_redacted_without_submit(self):
-        from tools import browser_vault_tool as native
         from agent.redact import redact_registered_vault_values
         synthetic = '753159'
         controls = [{'index': 0, 'type': 'text', 'name': 'otp', 'label': 'Authentication code', 'autocomplete': 'one-time-code'}]
@@ -98,13 +121,11 @@ class BridgeTests(unittest.TestCase):
             writes.append(task)
             return {'success': True, 'result': json.dumps({'filled': 1})}
         self.assertFalse(self.service.broker.requests)  # no collector before native inspection
-        from types import SimpleNamespace
         from tools.browser_supervisor import SUPERVISOR_REGISTRY
         def evaluate(expr):
             result = write('synthetic-session', expr) if synthetic in expr else inspect('synthetic-session', expr)
             return {'ok': result['success'], 'result': result['result']}
-        supervisor = SimpleNamespace(focus_page=lambda *a, **k: {'ok': True, 'url': 'https://synthetic.example/two-factor'},
-                                     evaluate_runtime=evaluate)
+        supervisor = self.otp_supervisor('https://synthetic.example/two-factor', evaluate)
         with patch.object(SUPERVISOR_REGISTRY, 'get', return_value=supervisor):
             t, results, errors = self.worker(lambda: self.call(lambda a: self.ctx.dispatch_tool('browser_vault', a, task_id='synthetic-session')))
             token, page = self.post(synthetic)
@@ -152,11 +173,10 @@ class BridgeTests(unittest.TestCase):
         self.assertNotIn('SYNTHETIC-UNKNOWN-CODE', str(results))
 
     def test_native_no_code_field_never_arms_collector_and_keeps_typed_refusal(self):
-        from types import SimpleNamespace
         from tools.browser_supervisor import SUPERVISOR_REGISTRY
         def evaluate(expr):
             return {'ok': True, 'result': '[]' if 'querySelectorAll' in expr else 'https://synthetic.example/passkey'}
-        supervisor = SimpleNamespace(focus_page=lambda *a, **k: {'ok': True}, evaluate_runtime=evaluate)
+        supervisor = self.otp_supervisor('https://synthetic.example/passkey', evaluate)
         with patch.object(SUPERVISOR_REGISTRY, 'get', return_value=supervisor):
             result = json.loads(self.call(lambda a: self.ctx.dispatch_tool('browser_vault', a, task_id='synthetic-session')))
         self.assertEqual(result['error_type'], 'no_code_field')
@@ -320,14 +340,13 @@ class BridgeTests(unittest.TestCase):
         self.assertFalse(self.service.broker.requests)
 
     def test_native_secret_write_keeps_supervisor_only_and_takeover_guards(self):
-        from types import SimpleNamespace
         from tools import browser_vault_tool as native
         from tools.bot_desktop import lease
         with patch.object(native, '_ensure_supervisor', return_value=None):
             result = native._eval_js_secret('synthetic-session', 'SYNTHETIC-NOT-A-COMMAND')
         self.assertEqual(result['error_type'], 'supervisor_required')
         writes = []
-        supervisor = SimpleNamespace(evaluate_runtime=lambda e: writes.append(e))
+        supervisor = self.otp_supervisor('https://synthetic.example', writes.append)
         with patch.object(native, '_ensure_supervisor', return_value=supervisor), patch.object(native, '_bot_desktop_browser_session', return_value=True), patch.object(lease, 'assert_agent_may_act', side_effect=lease.HumanHasControl('synthetic takeover')):
             result = native._eval_js_secret('synthetic-session', 'SYNTHETIC-NOT-A-COMMAND')
         self.assertEqual(result['error_type'], 'human_has_control')

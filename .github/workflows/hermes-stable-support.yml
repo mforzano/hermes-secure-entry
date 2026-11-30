@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: 'Optional exact official stable tag for a read-only dry run (default: latest)'
+        description: 'Optional exact official stable tag for a read-only dry run (default: discover next patch)'
         type: string
   pull_request:
     paths:

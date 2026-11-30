@@ -1,4 +1,5 @@
 import unittest
+from subprocess import CalledProcessError
 from unittest.mock import Mock
 
 from automation import UPSTREAM, plan, publication_blocker, publish
@@ -23,6 +24,66 @@ class AutomationTests(unittest.TestCase):
         approved, payload = plan(releases, BASE_SHA, BASE)
         self.assertEqual(approved['hosts'], [dict(tag='v0.23.2', sha='b' * 40), dict(tag='v0.23.3', sha='c' * 40)])
         self.assertNotEqual(payload, BASE)
+
+    def test_discovery_catches_up_one_official_patch_at_a_time(self):
+        for latest in ('v0.23.5', 'v0.24.0'):
+            with self.subTest(latest=latest):
+                def api(endpoint):
+                    if endpoint == f'{UPSTREAM}/releases/latest':
+                        return dict(tag_name=latest, draft=False, prerelease=False)
+                    return releases(endpoint)
+
+                approved, _ = plan(api, BASE_SHA, BASE)
+                self.assertEqual(approved['tag'], 'v0.23.3')
+                self.assertEqual(approved['spec'], '>=0.23.2,<=0.23.3')
+                self.assertEqual(approved['hosts'], [dict(tag='v0.23.2', sha='b' * 40),
+                                                     dict(tag='v0.23.3', sha='c' * 40)])
+
+    def test_discovery_refuses_missing_or_invalid_exact_next_release(self):
+        latest = dict(tag_name='v0.24.0', draft=False, prerelease=False)
+        for invalid in (CalledProcessError(1, 'gh'), {**latest, 'tag_name': 'v0.23.4'},
+                        {**latest, 'tag_name': 'v0.23.3', 'draft': True},
+                        {**latest, 'tag_name': 'v0.23.3', 'prerelease': True}):
+            with self.subTest(invalid=invalid):
+                next_release = f'{UPSTREAM}/releases/tags/v0.23.3'
+
+                def api(endpoint):
+                    if endpoint == f'{UPSTREAM}/releases/latest':
+                        return latest
+                    if endpoint == next_release:
+                        if isinstance(invalid, CalledProcessError):
+                            raise invalid
+                        return invalid
+                    return releases(endpoint)
+
+                fetch = Mock(side_effect=api)
+                error = CalledProcessError if isinstance(invalid, CalledProcessError) else ValueError
+                with self.assertRaises(error):
+                    plan(fetch, BASE_SHA, BASE)
+                fetch.assert_called_with(next_release)
+
+    def test_explicit_newer_tag_is_not_reinterpreted_as_next_patch(self):
+        api = Mock(side_effect=releases)
+        with self.assertRaisesRegex(ValueError, 'Only the next same-minor patch'):
+            plan(api, BASE_SHA, BASE, requested='v0.23.5')
+        api.assert_called_once_with(f'{UPSTREAM}/releases/tags/v0.23.5')
+
+    def test_publication_recomputes_same_next_patch_when_latest_advances(self):
+        approved, _ = plan(releases, BASE_SHA, BASE)
+        branch = 'automation/hermes-stable-v0.23.3'
+
+        def api(endpoint, *, paginate=False):
+            if endpoint == f'{UPSTREAM}/releases/latest':
+                return dict(tag_name='v0.23.5', draft=False, prerelease=False)
+            if paginate:
+                return [[{'head': {'ref': branch, 'repo': {'full_name': 'mforzano/hermes-secure-entry'}}}]]
+            if '/matching-refs/' in endpoint:
+                return []
+            return releases(endpoint)
+
+        result = publish(api, BASE_SHA, BASE, approved, 'success',
+                         'https://github.com/mforzano/hermes-secure-entry/actions/runs/1')
+        self.assertEqual(result, 'An automation PR is already open; no new PR.')
 
     def test_already_supported_skips_tag_resolution(self):
         api = Mock(return_value=dict(tag_name='v0.23.2', draft=False, prerelease=False))

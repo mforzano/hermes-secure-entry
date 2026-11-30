@@ -9,7 +9,7 @@ import re
 import subprocess
 from urllib.parse import urlencode
 
-from policy import proposal, stable_tag, VERSION
+from policy import discovery_tag, proposal, stable_tag, VERSION
 
 REPO = 'mforzano/hermes-secure-entry'
 UPSTREAM = 'repos/NousResearch/hermes-agent'
@@ -48,6 +48,8 @@ def plan(fetch, base, source, requested=''):
         raise ValueError('Invalid requested stable tag')
     endpoint = f'tags/{requested}' if requested else 'latest'
     tag = stable_tag(fetch(f'{UPSTREAM}/releases/{endpoint}'), requested or None)
+    if not requested:
+        tag = discovery_tag(source, tag)
     proposed = proposal(source, tag)
     if proposed is None:
         return None
