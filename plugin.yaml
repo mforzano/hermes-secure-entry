@@ -2,7 +2,7 @@ name: secure-entry
 version: 0.5.20
 description: Private DM login/card entry, retained-node manual OTP and explicit sign-in/registration password fills, native OTP/unlock bridge, reusable-card nicknames, and retained-browser Link or saved-card fill with explicit verified card cleanup. In-process only.
 license: MIT
-requires_hermes: "==0.23.2"
+requires_hermes: ">=0.23.2,<=0.23.3"
 provides_tools:
   - secure_entry_otp_fill
   - secure_entry_login_fill
