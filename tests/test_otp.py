@@ -190,10 +190,15 @@ class OtpTests(unittest.TestCase):
                 self.assert_fields(['']*len(args['otp_nodes']))
         self.assertEqual((len(self.prompts), len(self.messages)), (0, 0))
 
+    def test_single_field_passes_code_unchanged_for_site_validation(self):
+        self.code = 'Ab-72!'
+        args = self.install('<input data-otp aria-label="Enter the 6-digit code" pattern="[0-9]{6}">')
+        self.assertEqual(self.fill(args)['status'], 'filled')
+        self.assert_fields([self.code])
+
     def test_length_mismatch_ends_after_one_prompt_without_writes(self):
         self.code = '04728'
         for markup in (
-            '<input data-otp aria-label="Enter the 6-digit code">',
             '<section>' + self.numbered() + '</section>',
             '<form>' + '<input data-otp name="otp" maxlength="1">'*6 + '</form>',
         ):

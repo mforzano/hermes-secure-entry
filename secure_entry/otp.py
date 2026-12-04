@@ -107,13 +107,13 @@ OTP_FIELDS = r"""function(...fields) {
      e.dispatchEvent(new Event('change',{bubbles:true}));
      if(!valid() || e.value!==values[i])return false;
    }
-   if(!fields.every((e,i)=>e.value===values[i] && e.validity.valid))return false;
+   if(!fields.every((e,i)=>e.value===values[i] && (spec.mode==='single' || e.validity.valid)))return false;
    expected=values;
    return true;
  },verify(){
    const values=expected;
    expected=null;
-   return !!values && valid() && fields.every((e,i)=>e.value===values[i] && e.validity.valid);
+   return !!values && valid() && fields.every((e,i)=>e.value===values[i] && (spec.mode==='single' || e.validity.valid));
  },close(){changed=true;expected=null;observer.disconnect();}};
 }"""
 
@@ -214,9 +214,10 @@ def fill(service, args, task):
             status = requests[-1].status if requests and requests[-1].status in ('expired','cancelled') else 'refused'
             return json.dumps({'success':False, 'status':status, 'stage':stage})
         stage = 'validate_code'
-        code = code.strip().replace(' ', '').replace('-', '')
-        if (not re.fullmatch(r'[A-Za-z0-9]+', code) or not spec['min'] <= len(code) <= spec['max']
-                or (spec['numeric'] and not re.fullmatch(r'[0-9]+', code))):
+        if spec['mode'] == 'split':
+            code = code.strip().replace(' ', '').replace('-', '')
+        if spec['mode'] == 'split' and (not spec['min'] <= len(code) <= spec['max']
+                                       or not re.fullmatch(r'[0-9]+', code)):
             status = 'code_mismatch'
             return json.dumps({'success':False, 'status':status, 'stage':stage})
         from agent.redact import register_vault_redaction_value
