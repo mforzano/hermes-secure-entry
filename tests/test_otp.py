@@ -106,7 +106,7 @@ class OtpTests(unittest.TestCase):
         self.page.evaluate('html=>document.body.innerHTML=html', markup)
         self.page.evaluate("""()=>{window.submits=0;window.writes=0;
             document.body.addEventListener('submit',e=>{e.preventDefault();window.submits++});
-            document.body.addEventListener('input',()=>window.writes++);}""")
+            document.body.oninput=()=>window.writes++;}""")
         session = self.fixture.context.new_cdp_session(self.page)
         try:
             root = session.send('DOM.getDocument')['root']['nodeId']
@@ -196,6 +196,45 @@ class OtpTests(unittest.TestCase):
         self.assertEqual(self.fill(args)['status'], 'filled')
         self.assert_fields([self.code])
 
+    def test_single_number_preserves_exact_digits_with_controlled_input(self):
+        args = self.install('<label for="verification">Verification Code</label>'
+                            '<input data-otp type="number" id="verification">')
+        self.page.evaluate("""()=>{
+            const field = document.querySelector('[data-otp]');
+            const native = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value');
+            let state = field.value;
+            Object.defineProperty(field, 'value', {
+                get() { return native.get.call(this); },
+                set(v) { state = v; native.set.call(this, v); }
+            });
+            field.addEventListener('input', () => { state = field.value; });
+            field.addEventListener('change', () => { field.value = state; });
+        }""")
+        self.assertEqual(self.fill(args)['status'], 'filled')
+        self.assert_fields([self.code])  # A leading zero must survive exactly.
+        self.assertEqual(self.page.evaluate('window.writes'), 1)
+
+    def test_single_number_write_diagnostics_distinguish_setter_and_event_resets(self):
+        for code, event, diagnostic in (
+            ('047-281', None, 'setter_value_mismatch'),
+            (self.code, 'input', 'input_value_mismatch'),
+            (self.code, 'change', 'change_value_mismatch'),
+        ):
+            with self.subTest(diagnostic=diagnostic):
+                self.code = code
+                self.prompts.clear()
+                self.messages.clear()
+                args = self.install('<input data-otp type="number" aria-label="Verification Code">')
+                if event:
+                    self.page.evaluate("event => document.querySelector('[data-otp]')"
+                                       ".addEventListener(event, e => { e.target.value = ''; })", event)
+                result = self.fill(args)
+                self.assertEqual(result, {'success': False, 'status': 'write_unknown',
+                                          'stage': 'write', 'error_type': diagnostic})
+                self.assert_fields([''])
+                self.assertEqual(self.page.evaluate('window.writes'), 1)
+                self.assertEqual((len(self.prompts), len(self.messages)), (1, 1))
+
     def test_length_mismatch_ends_after_one_prompt_without_writes(self):
         self.code = '04728'
         for markup in (
@@ -248,6 +287,7 @@ class OtpTests(unittest.TestCase):
         with patch.object(cls, 'invoke', invoke):
             result = self.fill(args, turn='ambiguous')
         self.assertEqual(result['status'], 'write_unknown', result)
+        self.assertEqual(result['error_type'], 'write_dispatch_unconfirmed')
         for retry in (self.fill(args, turn='ambiguous'), self.native_code('ambiguous')):
             self.assertEqual(retry.get('error_type'), 'otp_prompt_already_attempted', retry)
         self.assert_fields([self.code])
@@ -283,11 +323,30 @@ class OtpTests(unittest.TestCase):
                              session_id=capture.page_session_id)
             return result
 
-        args = self.install('<input data-otp autocomplete="one-time-code">')
+        args = self.install('<input data-otp type="number" aria-label="Verification Code">')
         with patch.object(cls, 'invoke', invoke):
             result = self.fill(args)
         self.assertEqual(result['status'], 'write_unknown', result)
+        self.assertEqual(result['error_type'], 'readback_value_mismatch')
         self.assert_fields([''])
+        self.assertEqual(self.page.evaluate('window.writes'), 1)
+
+    def test_unexpected_write_reply_is_not_exposed(self):
+        from importlib import import_module
+
+        cls = import_module('_secure_entry_otp_test.secure_entry.otp').OtpTarget
+        original = cls.invoke
+
+        def invoke(target, sid, obj, js, args=()):
+            reply = original(target, sid, obj, js, args)
+            return f'unexpected synthetic reply: {self.code}' if 'this.write' in js else reply
+
+        args = self.install('<input data-otp type="number" aria-label="Verification Code">')
+        with patch.object(cls, 'invoke', invoke):
+            result = self.fill(args)
+        self.assertEqual(result, {'success': False, 'status': 'write_unknown',
+                                  'stage': 'write', 'error_type': 'write_unverified'})
+        self.assert_fields([self.code])
         self.assertEqual(self.page.evaluate('window.writes'), 1)
 
     def native_code(self, turn):
@@ -399,6 +458,7 @@ class OtpTests(unittest.TestCase):
         with patch.object(cls, 'invoke', invoke):
             result = self.fill(args)
         self.assertEqual(result['status'], 'write_unknown', result)
+        self.assertEqual(result['error_type'], 'parent_postflight_unverified')
         self.assertTrue(child.evaluate('code=>document.querySelector("#otp").value===code', self.code))
 
     def test_only_selected_cross_origin_document_receives_code(self):
