@@ -9,9 +9,13 @@ MAPPED = r"""function(tokens, ...fields) {
  const doc=document, href=location.href, origin=location.origin;
  const parents=fields.map(e=>e.parentNode), forms=fields.map(e=>e.form), types=fields.map(e=>e.type);
  const visible=e=>e.getClientRects().length>0 && getComputedStyle(e).visibility==='visible';
- const eligible=e=>e.ownerDocument===doc && e.isConnected &&
-   (e.tagName==='INPUT' && ['text','tel','number','month'].includes(e.type) || e.tagName==='SELECT');
- if(fields.some(e=>!eligible(e) || !visible(e)))throw Error('target_changed');
+ const isMaskedCardCode=e=>e.autocomplete==='cc-csc' ||
+   [e.placeholder,e.getAttribute('aria-label'),...Array.from(e.labels||[],l=>l.textContent)]
+     .some(s=>/^(?:cvv(?:2)?(?:\s*\/\s*cvc)?|cvc(?:2)?|csc|(?:card )?security code)$/i.test((s||'').trim()));
+ const eligible=(e,i)=>e.ownerDocument===doc && e.isConnected &&
+   (e.tagName==='INPUT' && (['text','tel','number','month'].includes(e.type) ||
+      e.type==='password' && tokens[i]==='cc-csc' && isMaskedCardCode(e)) || e.tagName==='SELECT');
+ if(fields.some((e,i)=>!eligible(e,i) || !visible(e)))throw Error('target_changed');
  let changed=false, used=false;
  // Only selected node identity matters. Unrelated forms, labels, options,
  // billing fields, accessibility feedback and DOM mutations are not authority.
@@ -26,7 +30,7 @@ MAPPED = r"""function(tokens, ...fields) {
  const valid=()=>{
    if(relevant(observer.takeRecords()))changed=true;
    return !changed && document===doc && location.href===href && location.origin===origin &&
-     fields.every((e,i)=>eligible(e) && visible(e) && e.parentNode===parents[i] &&
+     fields.every((e,i)=>eligible(e,i) && visible(e) && e.parentNode===parents[i] &&
        e.form===forms[i] && e.type===types[i]);
  };
  const setters={INPUT:Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set,
