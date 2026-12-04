@@ -59,6 +59,21 @@ class MappingTests(unittest.TestCase):
         self.assertIn('cc-number',str(prompts))
         self.assertNotIn(CARD['number'],str(prompts)+str(result))
 
+    def test_registered_link_fills_explicitly_mapped_masked_security_code(self):
+        html = self.html().replace('id="cvc" autocomplete="cc-cvc"',
+                                   'id="cvc" type="password" placeholder="CVV / CVC"')
+        result, _ = self._run_facility(field_mapping=self.mapping(html),
+                                       issued_card=CARD, registered=True)
+        self.assertTrue(result.get('success'), result)
+        self.assertEqual(result['filled_fields'], 5)
+        self.assertTrue(self.page.frames[1].locator('#cvc').input_value() == CARD['cvc'])
+
+    def test_unrelated_password_cannot_be_mapped_as_card_security_code(self):
+        html = self.html().replace('id="cvc" autocomplete="cc-cvc"',
+                                   'id="cvc" type="password" placeholder="Password"')
+        with self.assertRaises(BindingRefused):
+            self.target(self.mapping(html))
+
     def test_registered_link_noop_target_attributes_during_consent(self):
         mapping = self.mapping(self.html())
         def rewrite():
