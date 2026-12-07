@@ -9,7 +9,7 @@ import re
 import time
 from typing import ClassVar
 
-from .native import owner, validate_origin
+from .native import approval_wait_module, owner, validate_origin
 from .payment_browser import Target
 
 SIGNUP_DIAGNOSTIC_VERSION = "0.5.17"
@@ -172,7 +172,7 @@ class SavedPasswordFill:
             from agent.redact import register_vault_redaction_value
             from agent.vault_store import get_vault_store
             from hermes_cli.plugin_isolation import isolation_mode
-            from tools.approval_human_wait import human_wait_seconds
+            human_wait_seconds = approval_wait_module().human_wait_seconds
             from tools.approval_prompt import request_elicitation_consent
             from tools.bot_desktop import lease
             from tools.browser_supervisor import SUPERVISOR_REGISTRY

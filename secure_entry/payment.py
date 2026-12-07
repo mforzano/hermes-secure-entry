@@ -13,7 +13,7 @@ import json
 import re
 import time
 from pathlib import Path
-from .native import owner, validate_origin
+from .native import approval_wait_module, owner, validate_origin
 from .payment_file import PrivateCard, PrivateFileRefused
 from .payment_browser import BindingRefused, Target, WriteRefused
 
@@ -131,7 +131,7 @@ class LocalPayment:
             from tools.bot_desktop import lease
             from tools.interrupt import is_interrupted
             from tools.approval_prompt import request_elicitation_consent
-            from tools.approval_human_wait import human_wait_seconds
+            human_wait_seconds = approval_wait_module().human_wait_seconds
             from .redaction import register_payment_redaction_values
 
             if (
