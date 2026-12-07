@@ -8,7 +8,7 @@ from gateway.session_context import set_session_vars, clear_session_vars
 from hermes_constants import get_hermes_home, profile_name_for_home
 from secure_entry.service import Service
 from secure_entry.payment import LocalPayment
-from secure_entry.native import owner
+from secure_entry.native import approval_wait_module, owner
 
 
 class PaymentAdmissionTests(unittest.TestCase):
@@ -161,8 +161,8 @@ class PaymentAdmissionTests(unittest.TestCase):
                         "secure_entry.payment.time.monotonic",
                         side_effect=lambda: clock[0],
                     ),
-                    patch(
-                        "tools.approval_human_wait.human_wait_seconds",
+                    patch.object(
+                        approval_wait_module(), "human_wait_seconds",
                         side_effect=lambda *a: waited[0],
                     ),
                     patch(

@@ -11,6 +11,17 @@ class MissingSessionBinding(ValueError):
     pass
 
 
+def approval_wait_module():
+    """Resolve the host's own wait ledger, never substitute a clock or consent."""
+    try:
+        import approval.human_wait as wait
+    except ModuleNotFoundError as exc:
+        if exc.name != 'approval':
+            raise
+        from tools import approval_human_wait as wait
+    return wait
+
+
 def validate_origin(origin):
     from agent.vault_store import normalize_origin
     parsed = urlsplit(origin)

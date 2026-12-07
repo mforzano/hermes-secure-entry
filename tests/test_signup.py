@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from pathlib import Path
 from unittest.mock import patch
+from secure_entry.native import approval_wait_module
 
 
 class SignupTests(unittest.TestCase):
@@ -388,7 +389,7 @@ class SignupTests(unittest.TestCase):
         self.before_answer = lambda: clock.__setitem__(0, 181.0)
         with (
             patch("secure_entry.signup.time.monotonic", side_effect=lambda: clock[0]),
-            patch("tools.approval_human_wait.human_wait_seconds", return_value=0),
+            patch.object(approval_wait_module(), "human_wait_seconds", return_value=0),
             patch.object(self.store, "resolve_secret") as resolve,
         ):
             result = self.fill()
