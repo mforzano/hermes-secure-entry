@@ -9,9 +9,13 @@ MAPPED = r"""function(tokens, ...fields) {
  const doc=document, href=location.href, origin=location.origin;
  const parents=fields.map(e=>e.parentNode), forms=fields.map(e=>e.form), types=fields.map(e=>e.type);
  const visible=e=>e.getClientRects().length>0 && getComputedStyle(e).visibility==='visible';
- const eligible=e=>e.ownerDocument===doc && e.isConnected &&
-   (e.tagName==='INPUT' && ['text','tel','number','month'].includes(e.type) || e.tagName==='SELECT');
- if(fields.some(e=>!eligible(e) || !visible(e)))throw Error('target_changed');
+ const isMaskedCardCode=e=>e.autocomplete==='cc-csc' ||
+   [e.placeholder,e.getAttribute('aria-label'),...Array.from(e.labels||[],l=>l.textContent)]
+     .some(s=>/^(?:cvv(?:2)?(?:\s*\/\s*cvc)?|cvc(?:2)?|csc|(?:card )?security code)$/i.test((s||'').trim()));
+ const eligible=(e,i)=>e.ownerDocument===doc && e.isConnected &&
+   (e.tagName==='INPUT' && (['text','tel','number','month'].includes(e.type) ||
+      e.type==='password' && tokens[i]==='cc-csc' && isMaskedCardCode(e)) || e.tagName==='SELECT');
+ if(fields.some((e,i)=>!eligible(e,i) || !visible(e)))throw Error('target_changed');
  let changed=false, used=false;
  // Only selected node identity matters. Unrelated forms, labels, options,
  // billing fields, accessibility feedback and DOM mutations are not authority.
@@ -26,14 +30,14 @@ MAPPED = r"""function(tokens, ...fields) {
  const valid=()=>{
    if(relevant(observer.takeRecords()))changed=true;
    return !changed && document===doc && location.href===href && location.origin===origin &&
-     fields.every((e,i)=>eligible(e) && visible(e) && e.parentNode===parents[i] &&
+     fields.every((e,i)=>eligible(e,i) && visible(e) && e.parentNode===parents[i] &&
        e.form===forms[i] && e.type===types[i]);
  };
  const setters={INPUT:Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set,
    SELECT:Object.getOwnPropertyDescriptor(HTMLSelectElement.prototype,'value').set};
  const equivalent=(actual,want,token)=>actual===want ||
    token==='cc-number' && /^[0-9]+(?:[ -][0-9]+)*$/.test(actual) && actual.replace(/[ -]/g,'')===want ||
-   token==='cc-exp' && /^\d{2} *\/ *\d{2}$/.test(actual) && actual.replace(/ /g,'')===want;
+   token==='cc-exp' && /^\d{2} *\/ *(?:\d{2}|\d{4})$/.test(actual) && actual.replace(/ /g,'')===want;
  return {origin,valid,
    write(card){let written=0;
      const refuse=(reason,i=-1)=>({valid:false,written,reason,...(i>=0?{field:tokens[i]}:{})});
@@ -55,6 +59,11 @@ MAPPED = r"""function(tokens, ...fields) {
        let want=values[i];
        if(e.tagName==='INPUT' && token==='cc-exp-year' && e.maxLength===2)want=want.slice(-2);
        if(e.tagName==='INPUT' && token==='cc-exp' && e.type==='month')want=card['cc-exp-year']+'-'+card['cc-exp-month'];
+       else if(e.tagName==='INPUT' && token==='cc-exp' && /^mm\s*\/\s*yyyy$/i.test(e.placeholder.trim())){
+         const month=card['cc-exp-month'], year=card['cc-exp-year'];
+         if(typeof month!=='string'||typeof year!=='string')return refuse('source_missing',i);
+         want=month+'/'+year;
+       }
        if(e.tagName==='SELECT'){
          const normalize=s=>s.trim().toLowerCase();
          const matches=Array.from(e.options).filter(o=>!o.disabled && !o.parentElement.disabled && (

@@ -95,25 +95,32 @@ OTP_FIELDS = r"""function(...fields) {
      fields.every((e,i)=>e.form===forms[i]) && JSON.stringify(plan())===baseline;};
  const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;
  return {origin, spec, valid, write(code){
-   if(used || !valid())return false;
+   if(used || !valid())return 'write_target_unverified';
    used=true;
    const values=spec.mode==='single'?[code]:[...code];
    if(values.length!==fields.length)return false;
    for(const [i,e] of fields.entries()){
-     if(!valid())return false;
+     if(!valid())return 'write_target_unverified';
      setter.call(e,values[i]);
+     // Observe exact retention without changing the existing event sequence.
+     const setterMatched=e.value===values[i];
      e.dispatchEvent(new Event('input',{bubbles:true}));
-     if(!valid() || e.value!==values[i])return false;
+     if(!valid())return 'write_target_unverified';
+     if(e.value!==values[i])return setterMatched?'input_value_mismatch':'setter_value_mismatch';
      e.dispatchEvent(new Event('change',{bubbles:true}));
-     if(!valid() || e.value!==values[i])return false;
+     if(!valid())return 'write_target_unverified';
+     if(e.value!==values[i])return 'change_value_mismatch';
    }
-   if(!fields.every((e,i)=>e.value===values[i] && e.validity.valid))return false;
+   if(!fields.every((e,i)=>e.value===values[i] && (spec.mode==='single' || e.validity.valid)))return 'write_state_unverified';
    expected=values;
    return true;
  },verify(){
    const values=expected;
    expected=null;
-   return !!values && valid() && fields.every((e,i)=>e.value===values[i] && e.validity.valid);
+   if(!values)return false;
+   if(!valid())return 'readback_target_unverified';
+   if(!fields.every((e,i)=>e.value===values[i]))return 'readback_value_mismatch';
+   return spec.mode==='single' || fields.every(e=>e.validity.valid);
  },close(){changed=true;expected=null;observer.disconnect();}};
 }"""
 
@@ -121,6 +128,7 @@ OTP_FIELDS = r"""function(...fields) {
 class OtpTarget(RetainedInputTarget):
     field_key = 'otp_nodes'
     binding = OTP_FIELDS
+    write_diagnostic = 'write_unverified'
 
     def spec(self):
         return self.invoke(self.csid, self.cg, 'function(){return this.spec;}')
@@ -128,14 +136,28 @@ class OtpTarget(RetainedInputTarget):
     def fill_code(self, code):
         self.check()
         self.started = True  # A missing or failed reply is not evidence of no disclosure.
-        verified = self.invoke(self.csid, self.cg, 'function(c){return this.write(c);}', (code,))
+        self.write_diagnostic = 'write_dispatch_unconfirmed'
+        reply = self.invoke(self.csid, self.cg, 'function(c){return this.write(c);}', (code,))
+        self.write_diagnostic = 'postwrite_target_unverified'
         self.check()
-        if verified is not True or self.invoke(self.csid, self.cg, 'function(){return this.verify();}') is not True:
+        if reply is not True:
+            self.write_diagnostic = reply if type(reply) is str and reply in {
+                'write_target_unverified', 'setter_value_mismatch', 'input_value_mismatch',
+                'change_value_mismatch', 'write_state_unverified',
+            } else 'write_unverified'
+            raise ValueError('write_unverified')
+        self.write_diagnostic = 'readback_unverified'
+        reply = self.invoke(self.csid, self.cg, 'function(){return this.verify();}')
+        if reply is not True:
+            if type(reply) is str and reply in {'readback_target_unverified', 'readback_value_mismatch'}:
+                self.write_diagnostic = reply
             raise ValueError('write_unverified')
         # The child readback cannot attest to its retained parent. Check the
         # exact parent last; this is a postflight, not an atomic frame fence.
+        self.write_diagnostic = 'parent_postflight_unverified'
         if self.invoke(self.psid, self.pg, 'function(){return this.valid();}') is not True:
             raise ValueError('write_unverified')
+        self.write_diagnostic = 'operation_postflight_unverified'
 
 
 def fill(service, args, task):
@@ -214,9 +236,10 @@ def fill(service, args, task):
             status = requests[-1].status if requests and requests[-1].status in ('expired','cancelled') else 'refused'
             return json.dumps({'success':False, 'status':status, 'stage':stage})
         stage = 'validate_code'
-        code = code.strip().replace(' ', '').replace('-', '')
-        if (not re.fullmatch(r'[A-Za-z0-9]+', code) or not spec['min'] <= len(code) <= spec['max']
-                or (spec['numeric'] and not re.fullmatch(r'[0-9]+', code))):
+        if spec['mode'] == 'split':
+            code = code.strip().replace(' ', '').replace('-', '')
+        if spec['mode'] == 'split' and (not spec['min'] <= len(code) <= spec['max']
+                                       or not re.fullmatch(r'[0-9]+', code)):
             status = 'code_mismatch'
             return json.dumps({'success':False, 'status':status, 'stage':stage})
         from agent.redact import register_vault_redaction_value
@@ -230,7 +253,10 @@ def fill(service, args, task):
         return json.dumps({'success':True, 'status':status, 'filled_fields':len(nodes), 'submitted':False})
     except Exception:  # Never propagate raw CDP, transport or secret-bearing errors.
         status = 'write_unknown' if target is not None and target.started else 'refused'
-        return json.dumps({'success':False, 'status':status, 'stage':stage})
+        result = {'success':False, 'status':status, 'stage':stage}
+        if status == 'write_unknown':
+            result['error_type'] = target.write_diagnostic
+        return json.dumps(result)
     finally:
         active.clear()
         for request in requests:
