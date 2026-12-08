@@ -148,6 +148,16 @@ class MappingTests(unittest.TestCase):
         self.assertTrue(self.page.frames[1].evaluate('''()=>document.body.dataset.reactAccepted==='true' &&
             document.querySelector('#expiry').value==='12 / 35' && document.querySelector('#address').value==='Guest address' '''))
 
+    def test_combined_expiry_uses_placeholder_year_width(self):
+        for hint, expected in [('MM/YY', '12/35'), ('MM/YYYY', '12/2035')]:
+            with self.subTest(hint=hint):
+                mapping = self.mapping(f'<input id="expiry" placeholder="{hint}">',
+                                       [('cc-exp', '#expiry')])
+                target = self.target(mapping)
+                self.assertEqual(target.fill(CARD)['filled_fields'], 1)
+                self.assertEqual(self.page.frames[1].locator('#expiry').input_value(), expected)
+                target.close()
+
     def test_standalone_root_with_no_form_or_autocomplete(self):
         session=self.context.new_cdp_session(self.page)
         root=session.send('Page.getFrameTree')['frameTree']['frame']['id']
