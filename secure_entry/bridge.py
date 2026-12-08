@@ -137,7 +137,10 @@ class Bridge:
                     return None
                 if current is not None:
                     current()
-                if otp_scope is not None and not service.claim_otp_prompt(bound, generation, otp_scope):
+                # Topic lifecycle is scoped by the active event under this
+                # same lock; unrelated resets may advance the DM generation.
+                attempt_generation = service.generation if bound.chat_type == 'group' else generation
+                if otp_scope is not None and not service.claim_otp_prompt(bound, attempt_generation, otp_scope):
                     diagnostics.append('otp_prompt_already_attempted')
                     return None
                 if service.server is None:

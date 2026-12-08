@@ -91,7 +91,7 @@ def owner(expected_home, *, allow_telegram_topic=False, task_id=''):
     profile = local.get('HERMES_SESSION_PROFILE', '')
     if profile not in ('', profile_name_for_home(expected_home)):
         raise ValueError('Profile mismatch')
-    thread = get_session_env('HERMES_SESSION_THREAD_ID', '')
+    thread = get_session_env('HERMES_SESSION_THREAD_ID', '') if topic else ''
     if thread and local.get('HERMES_SESSION_THREAD_ID') != thread:
         raise MissingSessionBinding('Missing task-local thread')
     bound = Owner(home, *values[:4], profile, thread,

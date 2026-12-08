@@ -105,23 +105,8 @@ adding a group-link fallback or editing core to force admission.
 
 ## Compatibility and evidence
 
-The manifest remains `>=0.22.1,<0.22.6`. This inherited range is **not evidence that
-this topic exception has been verified on every release in it**. Earlier topic
-pilot tests used Hermes source `5b147ab036d6d19131bff8d20701b5001eab844a` (0.22.3).
-The PR-preparation comparison instead uses the exact Windows workflow pin,
-`046094df28b712f62a5e3c728a9e59da05dcbf1e`, and isolated PM-built Python 3.14.6 on macOS:
-
-| Check | Recorded result |
-|---|---|
-| Focused candidate bridge/topic/DM compatibility tests | 109 passed, no skips; comparable upstream selection: 94 passed |
-| Topic-only suite | 15 passed, no skips, in each of three fresh processes |
-| Full unchanged upstream plugin suite | 282 tests; 20 failures, 23 errors, no skips |
-| Full candidate suite | 297 tests; 20 failures, 23 errors, no skips |
-
-The full-run failure/error heading multisets match, with no candidate-only heading;
-the shared Windows ACL/private-file/payment-path failures on macOS mean **neither
-full local suite is green**. Exact-candidate Windows CI is still required before
-publication. An upstream green run does not validate this candidate.
+The topic bridge was exercised with synthetic inputs on the official Hermes
+tags v0.23.2 and v1.0.0. See the README for the plugin’s supported versions.
 
 Tests execute real pinned gateway cache/key/authorization methods, middleware,
 native vault handlers/callbacks, relay policy and Telegram retry primitive, with

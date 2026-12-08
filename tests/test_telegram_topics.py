@@ -6,6 +6,7 @@ private delivery, egress guard, native handler, or callback is mocked.
 import contextvars
 import dataclasses
 import io
+import itertools
 import json
 import logging
 import os
@@ -55,6 +56,7 @@ class TopicTests(unittest.TestCase):
         self.lease = self.ctx.register_middleware('tool_execution', self.service.middleware)
         self.addCleanup(self.lease.dispose)
         self.sent = []
+        self.turns = itertools.count()
         self.delivered = threading.Event()
         self.delivery_error = None
         self.delivery_message_id = 'synthetic-message'
@@ -77,6 +79,8 @@ class TopicTests(unittest.TestCase):
         self.runner.config = self.config
         self.runner.adapters = {Platform.TELEGRAM: self.adapter}
         self.runner._cache_session_source(self.key, self.source)
+        # Complete native tool discovery before timing synthetic delivery.
+        __import__('model_tools')
         self.stack.enter_context(patch('gateway.run._gateway_runner_ref', return_value=self.runner))
         self.stack.enter_context(patch.dict(os.environ, {'TELEGRAM_ALLOWED_USERS': self.source.user_id,
             'TELEGRAM_GROUP_ALLOWED_USERS': '', 'TELEGRAM_GROUP_ALLOWED_CHATS': '',
@@ -87,11 +91,11 @@ class TopicTests(unittest.TestCase):
                 result = await case.adapter.send(chat_id=str(kwargs['chat_id']), content=kwargs['text'],
                     metadata={k: v for k, v in kwargs.items() if k not in ('chat_id', 'text')})
                 return SimpleNamespace(message_id=result.message_id)
-        self.stack.enter_context(patch('tools.send_message_senders._telegram_bot', return_value=Bot()))
+        self.stack.enter_context(patch('plugins.platforms.telegram.standalone._telegram_bot', return_value=Bot()))
         # A tripwire, not a suppressed mirror: a capability must never reach this API.
         self.mirror = self.stack.enter_context(patch('gateway.mirror.mirror_to_session',
             side_effect=AssertionError('private capability reached transcript mirror')))
-        self.native_mirror = self.stack.enter_context(patch('tools.send_message_tool._mirror_sent_message',
+        self.native_mirror = self.stack.enter_context(patch('gateway.outbound.send._mirror_sent_message',
             side_effect=AssertionError('private capability entered native mirror')))
         # Assert even on cancellation cases, where a throwing tripwire alone
         # could be swallowed by the fail-closed delivery boundary.
@@ -105,6 +109,7 @@ class TopicTests(unittest.TestCase):
     def call(self, action='enter_code', fn=None, **context):
         args = {'action': action}
         if action == 'unlock': args['backend'] = 'bitwarden'
+        context.setdefault('turn_id', str(next(self.turns)))
         return run_tool_execution_middleware('browser_vault', args,
             fn or (lambda a: self.ctx.dispatch_tool('browser_vault', a, task_id='synthetic-browser-task')),
             session_id=context.pop('session_id', 'synthetic-topic-session'),
@@ -139,14 +144,23 @@ class TopicTests(unittest.TestCase):
     def test_native_http_code_stays_in_topic_task_but_link_only_in_requester_dm(self):
         from tools.browser_supervisor import SUPERVISOR_REGISTRY
         synthetic = '824761'
+        page_session = 'synthetic-page-session'
         writes, tasks = [], []
         controls = [{'index': 0, 'type': 'text', 'name': 'otp', 'label': 'Code', 'autocomplete': 'one-time-code'}]
-        def evaluate(expr):
+        def evaluate(expr, *, session_id=None, await_promise=None):
+            if session_id is not None or await_promise is not None:
+                self.assertEqual(session_id, page_session)
+                self.assertIs(await_promise, False)
             if synthetic in expr:
                 writes.append(expr)
                 return {'ok': True, 'result': json.dumps({'filled': 1})}
             return {'ok': True, 'result': json.dumps(controls) if 'querySelectorAll' in expr else 'https://synthetic.example/otp'}
-        supervisor = SimpleNamespace(focus_page=lambda *a, **k: {'ok': True}, evaluate_runtime=evaluate)
+        supervisor = SimpleNamespace(
+            current_page_session=lambda: page_session,
+            focus_page=lambda *a, **k: {'ok': True, 'session_id': page_session,
+                                        'url': 'https://synthetic.example/otp'},
+            evaluate_runtime=evaluate,
+        )
         def get(task):
             tasks.append(task)
             return supervisor

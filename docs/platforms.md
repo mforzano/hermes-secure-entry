@@ -53,10 +53,8 @@ before a code collector is armed.
 
 ## Inspected native routing contract
 
-Current PR-preparation tests use Hermes source
-`046094df28b712f62a5e3c728a9e59da05dcbf1e`, the existing Windows workflow pin. The
-manifest's `>=0.22.1,<0.22.6` range remains unchanged; topic coverage at one pin does
-not validate every version in that range or promise future private-API compatibility.
+Topic tests use the official Hermes v0.23.2 and v1.0.0 tags. The bridge
+uses private APIs; passing on these tags does not establish future compatibility.
 
 - Native Telegram sources distinguish `dm` from `group`, carry the real sender,
   topic and initiating-message IDs, and reject unsuitable actors in topic admission.

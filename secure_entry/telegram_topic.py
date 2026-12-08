@@ -45,8 +45,12 @@ def deliver_private(bound, message):
         from gateway.config import load_gateway_config
         from gateway.outbound.send import _resolve_platform_config, _authorize_relay_target
         from plugins.platforms.telegram import standalone
-        from tools.interrupt import is_interrupted
-        from model_tools import _run_async
+        from .native import interrupt_module
+        is_interrupted = interrupt_module().is_interrupted
+        try:
+            from tools.context import run_async
+        except ImportError:
+            from model_tools import _run_async as run_async
         _, config, _, error = _resolve_platform_config('telegram', load_gateway_config())
         if error or config is None or not config.enabled or not config.token or is_interrupted():
             return {'success': False}
@@ -63,6 +67,6 @@ def deliver_private(bound, message):
                 return bool(getattr(result, 'message_id', None))
             except Exception:
                 return False  # no exception text can cross the sync/async boundary
-        return {'success': _run_async(send()) is True}
+        return {'success': run_async(send()) is True}
     except Exception:
         return {'success': False}
