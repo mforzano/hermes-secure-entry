@@ -244,6 +244,7 @@ class PrivateCard:
         self.directory = Path(root) / ("link-payment-" + secrets.token_hex(24))
         self.path = self.directory / "card.json"
         self.closed = False
+        self._posix_consume_started = False
 
     def __enter__(self):
         if not _WINDOWS:
@@ -274,6 +275,9 @@ class PrivateCard:
         try:
             if self.closed:
                 raise PrivateFileRefused("closed")
+            self._posix_consume_started = True
+            if not (_O_NOFOLLOW and _O_DIRECTORY and _O_NONBLOCK):
+                raise PrivateFileRefused("directory_open")
             # O_NOFOLLOW on the directory refuses a symlinked inbox (ELOOP).
             dir_fd = os.open(self.directory, os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW)
             category = "directory_info"
@@ -313,16 +317,18 @@ class PrivateCard:
         except Exception:
             raise PrivateFileRefused(category) from None
         finally:
-            if file_fd is not None:
-                os.close(file_fd)
-            if info is not None:
-                # Single use: delete on success and refusal alike, as the
-                # Windows delete-on-close handle does. A swapped-in name is
-                # never deleted; it fails closed on the next step instead.
-                if not _unlink_if_same(dir_fd, self.path.name, info):
-                    raise PrivateFileRefused("file_info", owner_class=None)
-            if dir_fd is not None:
-                os.close(dir_fd)
+            try:
+                if info is not None and not _unlink_if_same(dir_fd, self.path.name, info):
+                    raise OSError("inbox entry changed")
+            except OSError:
+                error = PrivateFileRefused("file_info")
+                error.object_type = "file"
+                raise error from None
+            finally:
+                if file_fd is not None:
+                    os.close(file_fd)
+                if dir_fd is not None:
+                    os.close(dir_fd)
 
     def consume(self, request_id, merchant_origin):
         if not _WINDOWS:
@@ -399,8 +405,36 @@ class PrivateCard:
 
     def __exit__(self, *exc):
         self.closed = True
+        if not _WINDOWS:
+            self._cleanup_posix()
+            return
         self.path.unlink(missing_ok=True)
         self.directory.rmdir()
+
+    def _cleanup_posix(self):
+        # Never traverse an inbox symlink or bypass a consume-time decision
+        # about a replaced entry. The configured profile cache is trusted.
+        fd = None
+        try:
+            if not (_O_NOFOLLOW and _O_DIRECTORY):
+                return
+            fd = os.open(self.directory, os.O_RDONLY | _O_DIRECTORY | _O_NOFOLLOW)
+            info = os.fstat(fd)
+            _check_posix_acl(info)
+            if not self._posix_consume_started:
+                try:
+                    os.unlink(self.path.name, dir_fd=fd)
+                except FileNotFoundError:
+                    pass
+            current = self.directory.lstat()
+            if (current.st_dev, current.st_ino) == (info.st_dev, info.st_ino):
+                self.directory.rmdir()
+        except (OSError, PrivateFileRefused):
+            # Unknown/replaced entries may remain; never recursively clean them.
+            pass
+        finally:
+            if fd is not None:
+                os.close(fd)
 
 
 def _origin(url):
