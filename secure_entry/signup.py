@@ -176,7 +176,8 @@ class SavedPasswordFill:
             from tools.approval_prompt import request_elicitation_consent
             from tools.bot_desktop import lease
             from tools.browser_supervisor import SUPERVISOR_REGISTRY
-            from tools.interrupt import is_interrupted
+            from .native import interrupt_module
+            is_interrupted = interrupt_module().is_interrupted
 
             if isolation_mode() != "in_process":
                 raise ValueError("facility_unavailable")

@@ -507,7 +507,8 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(self.service.broker.status(token)['status'], 'cancelled')
 
     def test_native_interrupt_signal_releases_callback_without_waiting_for_lifecycle_hook(self):
-        from tools.interrupt import set_interrupt
+        from secure_entry.native import interrupt_module
+        set_interrupt = interrupt_module().set_interrupt
         consumed = []
         def consumer(args):
             consumed.append(unlock.get_code_prompt_callback()('synthetic.example', ''))

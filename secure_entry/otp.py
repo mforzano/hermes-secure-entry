@@ -171,7 +171,8 @@ def fill(service, args, task):
         from tools.approval_prompt import request_elicitation_consent
         from tools.bot_desktop import lease
         from tools.browser_supervisor import SUPERVISOR_REGISTRY
-        from tools.interrupt import is_interrupted
+        from .native import interrupt_module
+        is_interrupted = interrupt_module().is_interrupted
 
         with service.lock:
             if service.closed:

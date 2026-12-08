@@ -24,7 +24,8 @@ class Bridge:
             return next_call(args)
         # Return a refusal, never raise into middleware's skip-and-continue path.
         try:
-            from tools.interrupt import is_interrupted
+            from .native import interrupt_module
+            is_interrupted = interrupt_module().is_interrupted
             if is_interrupted():
                 raise ValueError('interrupted')
             with self.service.lock:
@@ -102,7 +103,8 @@ class Bridge:
 
     def prompt(self, kind, site, bound, generation, requests, active, deadline, diagnostics, *,
                current=None, otp_scope=None):
-        from tools.interrupt import is_interrupted
+        from .native import interrupt_module
+        is_interrupted = interrupt_module().is_interrupted
         service, broker = self.service, self.service.broker
         box = []
         def receive(fields):

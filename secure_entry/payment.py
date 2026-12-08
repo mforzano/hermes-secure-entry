@@ -137,7 +137,8 @@ class LocalPayment:
             from hermes_cli.plugin_isolation import isolation_mode
             from tools.browser_supervisor import SUPERVISOR_REGISTRY
             from tools.bot_desktop import lease
-            from tools.interrupt import is_interrupted
+            from .native import interrupt_module
+            is_interrupted = interrupt_module().is_interrupted
             from tools.approval_prompt import request_elicitation_consent
             human_wait_seconds = approval_wait_module().human_wait_seconds
             from .redaction import register_payment_redaction_values

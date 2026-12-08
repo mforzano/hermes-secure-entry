@@ -3,6 +3,15 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 
+def interrupt_module():
+    """Select the native interruption state without relying on lazy aliases."""
+    try:
+        from tools import context as native_interrupt
+    except ImportError:
+        from tools import interrupt as native_interrupt
+    return native_interrupt
+
+
 class MissingSessionID(ValueError):
     pass
 
