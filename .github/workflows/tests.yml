@@ -6,6 +6,14 @@ jobs:
   windows:
     runs-on: windows-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: 0.23.2
+            sha: ae2a81ccc00e9b7c06301523e5bb09608397149c
+          - version: 1.0.0
+            sha: 2e0157dd930767521e3f9ed1a7f61a7b59a0576d
     steps:
       - uses: actions/checkout@v4
         with:
@@ -13,7 +21,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: NousResearch/hermes-agent
-          ref: ae2a81ccc00e9b7c06301523e5bb09608397149c
+          ref: ${{ matrix.sha }}
           path: hermes
           # Doctor and catalog validation need the actual tagged host version.
           fetch-depth: 0
@@ -42,7 +50,7 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         run: |
           export PYTHONPATH="$GITHUB_WORKSPACE/hermes;$GITHUB_WORKSPACE/plugin"
-          "$GITHUB_WORKSPACE/test-env/Scripts/python.exe" -c "from hermes_cli.plugins_manifest import running_hermes_version; assert running_hermes_version() == '0.23.2', running_hermes_version()"
+          "$GITHUB_WORKSPACE/test-env/Scripts/python.exe" -c "from hermes_cli.plugins_manifest import running_hermes_version; assert running_hermes_version() == '${{ matrix.version }}', running_hermes_version()"
           "$GITHUB_WORKSPACE/test-env/Scripts/python.exe" -m unittest discover -s tests -v
           "$GITHUB_WORKSPACE/test-env/Scripts/python.exe" -c "from hermes_cli.plugins_cmd import cmd_plugin_doctor; cmd_plugin_doctor('.', ci=True)"
           "$GITHUB_WORKSPACE/test-env/Scripts/python.exe" -c "from hermes_cli.plugins_cmd_catalog import cmd_validate; cmd_validate('.', as_json=True, install_deps=False)"
@@ -52,6 +60,14 @@ jobs:
     # lane. POSIX private-inbox code paths run here; Windows DACL tests skip.
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: 0.23.2
+            sha: ae2a81ccc00e9b7c06301523e5bb09608397149c
+          - version: 1.0.0
+            sha: 2e0157dd930767521e3f9ed1a7f61a7b59a0576d
     steps:
       - uses: actions/checkout@v4
         with:
@@ -59,7 +75,7 @@ jobs:
       - uses: actions/checkout@v4
         with:
           repository: NousResearch/hermes-agent
-          ref: ae2a81ccc00e9b7c06301523e5bb09608397149c
+          ref: ${{ matrix.sha }}
           path: hermes
           # Doctor and catalog validation need the actual tagged host version.
           fetch-depth: 0
@@ -89,7 +105,7 @@ jobs:
           TMPDIR: ${{ runner.temp }}
         run: |
           export PYTHONPATH="$GITHUB_WORKSPACE/hermes:$GITHUB_WORKSPACE/plugin"
-          "$GITHUB_WORKSPACE/test-env/bin/python" -c "from hermes_cli.plugins_manifest import running_hermes_version; assert running_hermes_version() == '0.23.2', running_hermes_version()"
+          "$GITHUB_WORKSPACE/test-env/bin/python" -c "from hermes_cli.plugins_manifest import running_hermes_version; assert running_hermes_version() == '${{ matrix.version }}', running_hermes_version()"
           "$GITHUB_WORKSPACE/test-env/bin/python" -m unittest discover -s tests -v
           "$GITHUB_WORKSPACE/test-env/bin/python" -c "from hermes_cli.plugins_cmd import cmd_plugin_doctor; cmd_plugin_doctor('.', ci=True)"
           "$GITHUB_WORKSPACE/test-env/bin/python" -c "from hermes_cli.plugins_cmd_catalog import cmd_validate; cmd_validate('.', as_json=True, install_deps=False)"

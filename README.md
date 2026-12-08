@@ -152,7 +152,7 @@ Requires `plugins.isolation: in_process`. The bridge refuses host isolation, cro
 
 ## Install and activation
 
-Secure Entry **0.5.20** targets **Hermes 0.23.2** (`==0.23.2`); see the [compatibility baseline](docs/hermes-0.23.2.md). For Hermes 0.22.1–0.22.5, use the prior Secure Entry 0.5.17 revision. Python requirements are supplied by Hermes. The plugin declares no additional Python dependencies. Use the PM-prepared Hermes interpreter, not an unrelated system Python and not raw pip against the live runtime.
+Secure Entry supports the official Hermes tags **v0.23.2** and **v1.0.0** only. Intermediate releases are not supported by this build. The manifest excludes the published intermediate tags, and registration enforces the two tested versions because the manifest language has no OR operator. See the [0.23.2 baseline](docs/hermes-0.23.2.md). Use the PM-prepared Hermes interpreter; the plugin declares no additional Python dependencies.
 
 ### Direct GitHub install (supported Hermes CLI)
 
@@ -247,7 +247,7 @@ Demo uses an actual native encrypted vault in a disposable scratch directory, **
 
 ## Tests
 
-The [pinned Windows workflow](.github/workflows/tests.yml) runs on pushes and pull requests. The separate [Windows forward-compatibility workflow](.github/workflows/hermes-compatibility.yml) runs Mondays at 09:37 UTC on the default branch or from **Actions → Hermes forward compatibility (Windows) → Run workflow**. It also runs on pull requests that change the forward workflow. It checks the latest published stable release and upstream `main` independently, records the exact Hermes commits, and runs the synthetic regression suite against both.
+The [pinned Windows and Linux workflow](.github/workflows/tests.yml) runs on pushes and pull requests. The separate [Windows forward-compatibility workflow](.github/workflows/hermes-compatibility.yml) runs Mondays at 09:37 UTC on the default branch or from **Actions → Hermes forward compatibility (Windows) → Run workflow**. It also runs on pull requests that change the forward workflow. It checks the latest published stable release and upstream `main` independently, records the exact Hermes commits, and runs the synthetic regression suite against both.
 
 Forward regressions run even when `plugin.yaml` does not admit that Hermes version. The run summary reports manifest admission separately; doctor and catalog validation run only for admitted versions. An out-of-range host can pass the regressions, but that does not make it supported or installable. A regression or setup failure still fails its lane. Neither lane uses a live vault, browser profile, or account.
 

@@ -1,8 +1,12 @@
-"""Windows-native Hermes secure-entry plugin. No core overrides or startup sockets."""
+"""Native Hermes secure-entry plugin. No core overrides or startup sockets."""
 from .secure_entry.service import Service
 
 
 def register(ctx):
+    from hermes_cli.plugins_manifest import running_hermes_version
+    # The manifest supports conjunctions only, not a union of exact versions.
+    if running_hermes_version() not in ('0.23.2', '1.0.0'):
+        raise RuntimeError('Secure Entry supports Hermes 0.23.2 and 1.0.0 only')
     from hermes_constants import get_hermes_home
     service = Service(ctx.get_config('public_base_url', default='https://example.invalid:9443'),
                       str(get_hermes_home()), port=ctx.get_config('port', default=8769))
