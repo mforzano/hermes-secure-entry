@@ -8,6 +8,7 @@ from unittest.mock import patch
 from agent.redact import redact_registered_vault_values
 from agent.vault_store import VaultStore
 from secure_entry.native import add_card
+from secure_entry.payment import PAYMENT_DIAGNOSTIC_VERSION
 
 
 class PaymentRedactionTests(unittest.TestCase):
@@ -101,7 +102,7 @@ class PaymentRedactionTests(unittest.TestCase):
             result = json.loads(facility.fill(args, task_id="synthetic-payment"))
             self.assert_payment_redaction()
             self.assertTrue(result["success"], result)
-            self.assertEqual(result["payment_diagnostic_version"], "0.5.16")
+            self.assertEqual(result["payment_diagnostic_version"], PAYMENT_DIAGNOSTIC_VERSION)
 
     def test_add_card_registers_secrets_before_native_storage_without_url_fragments(self):
         test = self

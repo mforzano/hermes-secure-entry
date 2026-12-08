@@ -7,7 +7,7 @@ from unittest.mock import patch
 from gateway.session_context import set_session_vars, clear_session_vars
 from hermes_constants import get_hermes_home, profile_name_for_home
 from secure_entry.service import Service
-from secure_entry.payment import LocalPayment
+from secure_entry.payment import LocalPayment, PAYMENT_DIAGNOSTIC_VERSION
 from secure_entry.native import approval_wait_module, owner
 
 
@@ -110,7 +110,7 @@ class PaymentAdmissionTests(unittest.TestCase):
                 if failure == "private_owner":
                     self.assertEqual(result.get("private_object"), "file")
                     self.assertEqual(result.get("owner_class"), "other")
-                self.assertEqual(result.get("payment_diagnostic_version"), "0.5.16")
+                self.assertEqual(result.get("payment_diagnostic_version"), PAYMENT_DIAGNOSTIC_VERSION)
                 self.assertEqual(
                     result.get("subprocess_exit_status"),
                     7 if failure == "producer" else None,
