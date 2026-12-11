@@ -1,19 +1,112 @@
 """Real isolated Chrome + real native CapturedCDP. Synthetic route fixtures only."""
 
 import json
+import time
 import unittest
+import urllib.request
+from contextlib import ExitStack
+from http.client import HTTPException
+from pathlib import Path
+from unittest.mock import patch
+
 from playwright.sync_api import sync_playwright
 from secure_entry import payment_browser
 from secure_entry.payment import PAYMENT_DIAGNOSTIC_VERSION
 from tools.browser_supervisor import SUPERVISOR_REGISTRY
 
 
+DEVTOOLS_READY_TIMEOUT = 10.0
+
+
+def _wait_for_devtools_endpoint(profile: Path) -> str:
+    # Chrome starts its TCP listener independently of Playwright's CDP pipe.
+    deadline = time.monotonic() + DEVTOOLS_READY_TIMEOUT
+    stage = "DevToolsActivePort missing"
+    while (remaining := deadline - time.monotonic()) > 0:
+        try:
+            port = (profile / "DevToolsActivePort").read_text(encoding="ascii").partition("\n")[0]
+        except FileNotFoundError:
+            stage = "DevToolsActivePort missing"
+        except PermissionError:
+            stage = "DevToolsActivePort unreadable"
+        else:
+            if port.isascii() and port.isdecimal() and len(port) <= 5 and 0 < int(port) <= 65535:
+                stage = "loopback /json/version not ready"
+                try:
+                    with urllib.request.urlopen(
+                        f"http://127.0.0.1:{port}/json/version", timeout=min(1.0, remaining)
+                    ) as response:
+                        version = json.load(response)
+                except (OSError, HTTPException, ValueError):
+                    pass
+                else:
+                    endpoint = version.get("webSocketDebuggerUrl") if isinstance(version, dict) else None
+                    if isinstance(endpoint, str) and endpoint.startswith(f"ws://127.0.0.1:{port}/devtools/browser/"):
+                        return endpoint
+                    stage = "loopback /json/version has no browser websocket"
+            else:
+                stage = "DevToolsActivePort has no valid port"
+        time.sleep(max(0.0, min(0.05, deadline - time.monotonic())))
+    raise TimeoutError(f"Chrome DevTools was not ready after {DEVTOOLS_READY_TIMEOUT:g}s: {stage}")
+
+
+class PaymentBrowserStartupTests(unittest.TestCase):
+    def test_reflected_expiry_runs_after_delayed_devtools_port_publication(self):
+        read_text = Path.read_text
+        delayed = False
+
+        def read_with_delay(path, *args, **kwargs):
+            nonlocal delayed
+            if path.name == "DevToolsActivePort" and not delayed:
+                delayed = True
+                raise FileNotFoundError("DevToolsActivePort is not published yet")
+            return read_text(path, *args, **kwargs)
+
+        case = PaymentBrowserTests("test_reflected_expiry_still_requires_exact_month_and_year")
+        result = unittest.TestResult()
+        with patch.object(Path, "read_text", read_with_delay):
+            case.run(result)
+        self.assertTrue(delayed)
+        self.assertEqual(result.testsRun, 1)
+        self.assertFalse(result.skipped)
+        self.assertTrue(result.wasSuccessful(), result.errors + result.failures)
+
+    def test_unpublished_devtools_port_times_out_and_releases_browser(self):
+        read_text = Path.read_text
+
+        def read_without_port(path, *args, **kwargs):
+            if path.name == "DevToolsActivePort":
+                raise FileNotFoundError("DevToolsActivePort is not published yet")
+            return read_text(path, *args, **kwargs)
+
+        case = PaymentBrowserTests()
+        # Other test modules also call this setUp directly, outside unittest.run.
+        try:
+            with (
+                patch.object(Path, "read_text", read_without_port),
+                patch(f"{__name__}.DEVTOOLS_READY_TIMEOUT", 0.15),
+                self.assertRaisesRegex(TimeoutError, r"0\.15s: DevToolsActivePort missing"),
+            ):
+                case.setUp()
+            self.assertFalse(case.browser.is_connected())
+            # A failed setUp must also stop the sync driver, not strand its loop.
+            with sync_playwright():
+                pass
+        finally:
+            case.doCleanups()
+
+
 class PaymentBrowserTests(unittest.TestCase):
     def setUp(self):
+        # Nested fixtures call setUp directly and may only register their own
+        # cleanup after it returns. Own partial startup here in either case.
+        with ExitStack() as resources:
+            PaymentBrowserTests._start_browser(self, resources)
+            self.addCleanup(resources.pop_all().close)
+
+    def _start_browser(self, resources):
         self.pw = sync_playwright().start()
-        # Registered before launch: a failed launch must still stop the sync
-        # driver, otherwise its running asyncio loop breaks every later test.
-        self.addCleanup(self.pw.stop)
+        resources.callback(self.pw.stop)
         self.browser = self.pw.chromium.launch(
             channel="chrome",
             headless=True,
@@ -23,7 +116,7 @@ class PaymentBrowserTests(unittest.TestCase):
                 "--site-per-process",
             ],
         )
-        self.addCleanup(self.cleanup)
+        resources.callback(self.browser.close)
         self.context = self.browser.new_context()
         self.context.route(
             "https://merchant.test/**",
@@ -47,15 +140,11 @@ class PaymentBrowserTests(unittest.TestCase):
         argv = self.browser.new_browser_cdp_session().send(
             "Browser.getBrowserCommandLine"
         )["arguments"]
-        from pathlib import Path
-        import urllib.request
-
         profile = next(
             a.split("=", 1)[1] for a in argv if a.startswith("--user-data-dir=")
         )
-        port = (Path(profile) / "DevToolsActivePort").read_text().splitlines()[0]
-        with urllib.request.urlopen("http://127.0.0.1:" + port + "/json/version") as r:
-            endpoint = json.load(r)["webSocketDebuggerUrl"]
+        endpoint = _wait_for_devtools_endpoint(Path(profile))
+        resources.callback(SUPERVISOR_REGISTRY.stop, "synthetic-payment")
         SUPERVISOR_REGISTRY.get_or_start("synthetic-payment", endpoint)
         self.capture = SUPERVISOR_REGISTRY.capture("synthetic-payment")
         self.parent = session.send("Target.getTargetInfo")["targetInfo"]["targetId"]
@@ -67,10 +156,6 @@ class PaymentBrowserTests(unittest.TestCase):
         self.frame = session.send("DOM.describeNode", {"nodeId": node})["node"][
             "frameId"
         ]
-
-    def cleanup(self):
-        SUPERVISOR_REGISTRY.stop("synthetic-payment")
-        self.browser.close()
 
     def _run_facility(
         self, choice="once", before_answer=None, issued_card=None, expected_prompts=1,

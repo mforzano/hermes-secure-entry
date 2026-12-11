@@ -10,7 +10,6 @@ CARD = dict(number='4242424242424242', exp_month=12, exp_year=2035,
 
 class MappingTests(unittest.TestCase):
     setUp = fixtures.PaymentBrowserTests.setUp
-    cleanup = fixtures.PaymentBrowserTests.cleanup
 
     def mapping(self, html=None, selectors=None, frame=None):
         frame = frame or self.page.frames[1]

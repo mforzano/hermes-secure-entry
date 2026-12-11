@@ -7,7 +7,6 @@ from secure_entry import payment_browser
 
 class StandalonePaymentTests(unittest.TestCase):
     setUp = fixtures.PaymentBrowserTests.setUp
-    cleanup = fixtures.PaymentBrowserTests.cleanup
     _run_facility = fixtures.PaymentBrowserTests._run_facility
 
     def standalone(self, html):

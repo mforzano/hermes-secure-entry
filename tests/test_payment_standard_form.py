@@ -6,7 +6,6 @@ from secure_entry import payment_browser
 
 class StandardFormTests(unittest.TestCase):
     setUp = fixtures.PaymentBrowserTests.setUp
-    cleanup = fixtures.PaymentBrowserTests.cleanup
     def target_for_html(self, html):
         frame=self.page.frames[1]
         frame.evaluate('html=>document.body.innerHTML=html',html)
