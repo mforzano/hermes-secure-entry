@@ -14,71 +14,24 @@ OTP_FIELDS = r"""function(...fields) {
  const usable=e=>e instanceof HTMLInputElement && e.ownerDocument===doc && e.isConnected &&
    ['text','tel','number','password'].includes(e.type) && !e.matches(':disabled') && !e.readOnly &&
    e.getClientRects().length>0 && getComputedStyle(e).visibility==='visible' && !e.closest('[inert]');
- const text=e=>[e.name,e.id,e.placeholder,e.getAttribute('aria-label'),
-   ...Array.from(e.labels||[],n=>n.textContent),
-   ...(e.getAttribute('aria-labelledby')||'').split(/\s+/).map(id=>doc.getElementById(id)?.textContent)
- ].filter(Boolean).map(s=>s.replace(/_/g,' ').replace(/(?<=[a-z\d])-(?=[a-z])/gi,' ')
-   .replace(/\s+/g,' ').trim().toLowerCase());
- const positive=s=>/\b(?:otp|passcode|one time (?:code|password)|(?:verification|authentication|security|login|sign in|2fa|mfa) code)\b/.test(s);
- const unrelated=s=>/\b(?:postal|zip|country|area|promo|coupon|discount|invitation|referral|gift|card|cvv|cvc)\b/.test(s);
- const countHint=/(?<![\w.+-])([+-]?\d+(?:\.\d+)?)\s*digits?\s+(?:(?:verification|security|authentication)\s+)?(?:code|passcode)\b/g;
- const positionHint=/\b(?:digit|character)\s+(?=[+-]?\d|of\b)/g;
- const position=/\b(?:digit|character)\s+(\d+)\s+of\s+(\d+)\b(?!\.\d)/g;
- // Argument order is not authority to permute a code. Retain DOM order.
- if(!fields.every(usable))throw Error('targets');
- fields.sort((a,b)=>a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING?-1:1);
- const same=(a,b)=>a.length===b.length && a.every((v,i)=>v===b[i]);
+ if(!fields.length || new Set(fields).size!==fields.length || !fields.every(usable))throw Error('targets');
  const form=fields[0].form;
+ const split=fields.length>1;
  let scope=fields[0].parentElement;
- while(scope && !fields.every(e=>scope.contains(e)))scope=scope.parentElement;
- // A real common form may supply ownership; otherwise require a container
- // smaller than the document, not merely null===null form ownership.
- if(form && fields.every(e=>form.contains(e)))scope=form;
- const otp=(e,hints)=>e.autocomplete.split(/\s+/).includes('one-time-code') || hints.some(positive);
- const splitLike=e=>e instanceof HTMLInputElement && (e.maxLength===1 || text(e).some(s=>[...s.matchAll(positionHint)].length));
- function positions(hints){
-   let parts=[];
-   for(const hint of hints){
-     const matches=[...hint.matchAll(position)];
-     if([...hint.matchAll(positionHint)].length!==matches.length)return null;
-     parts.push(...matches.map(m=>`${Number(m[1])}/${Number(m[2])}`));
-   }
-   return [...new Set(parts)];
+ if(split){
+   while(scope && !fields.every(e=>scope.contains(e)))scope=scope.parentElement;
+   if(!scope || scope===doc.body || scope===doc.documentElement)throw Error('targets');
  }
- function plan(){
-   const n=fields.length;
-   if(!fields.every(usable))return null;
-   const hints=fields.map(text);
-   if(hints.some(h=>h.some(unrelated)))return null;
-   const declared=[...new Set(hints.flat().flatMap(s=>[...s.matchAll(countHint)].map(m=>Number(m[1]))))];
-   if(declared.length>1 || declared.some(x=>!Number.isInteger(x) || x<2 || x>256))return null;
-   const numbered=hints.map(positions);
-   if(numbered.some(x=>x===null))return null;
-   const signs=fields.map((e,i)=>otp(e,hints[i]));
-   if(n===1){
-     const e=fields[0], count=declared[0]||0;
-     if(numbered[0].length || e.maxLength===1 || !(count || signs[0]))return null;
-     const min=Math.max(1,e.minLength), max=e.maxLength<0?256:e.maxLength;
-     if(count && (count<min || count>max))return null;
-     return {mode:'single', numeric:!!count || e.type==='number', min:count||min, max:count||max};
-   }
-   if(!scope || scope===doc.body || scope===doc.documentElement || fields.some(e=>e.form!==form))return null;
-   // Adjacency is among rendered data controls, not labels or decoration.
+ // Field semantics are the caller's explicit inspection, not a format
+ // classifier. For a split, retain exactly one complete DOM-order group.
+ const groupMatches=()=>{
+   if(!fields.every(e=>usable(e) && e.form===form))return false;
+   if(!split)return true;
    const row=[...scope.querySelectorAll('input, select, textarea, [contenteditable]')].filter(e=>
      e.getClientRects().length && getComputedStyle(e).visibility==='visible');
-   const start=row.indexOf(fields[0]);
-   if(start<0 || !same(fields,row.slice(start,start+n)) || splitLike(row[start-1]) || splitLike(row[start+n]))return null;
-   if(declared.length && declared[0]!==n || fields.some(e=>e.maxLength===0 || e.minLength>1))return null;
-   if(numbered.some(x=>x.length)){
-     if(!numbered.every((parts,i)=>same(parts,[`${i+1}/${n}`])) ||
-        !hints.every((h,i)=>signs[i] || h.some(s=>/\benter (?:the )?code\b/.test(s))))return null;
-   } else if(!signs.some(Boolean) || !fields.every((e,i)=>e.maxLength===1 &&
-     (signs[i] || (!hints[i].length && e.inputMode==='numeric' && !e.autocomplete))))return null;
-   return {mode:'split', numeric:true, min:n, max:n};
- }
- const spec=plan();
- if(!spec || spec.max<spec.min)throw Error('targets');
- const baseline=JSON.stringify(spec), forms=fields.map(e=>e.form);
+   return row.length===fields.length && row.every((e,i)=>e===fields[i]);
+ };
+ if(!groupMatches())throw Error('targets');
  const semantic=['type','name','id','form','autocomplete','maxlength','minlength','pattern','aria-label',
    'aria-labelledby','placeholder','readonly','disabled','inputmode'];
  let changed=false, used=false, expected=null;
@@ -91,13 +44,12 @@ OTP_FIELDS = r"""function(...fields) {
  const observer=new MutationObserver(rs=>{if(relevant(rs))changed=true;});
  observer.observe(doc,{subtree:true,childList:true,attributes:true,attributeOldValue:true});
  const valid=()=>{if(relevant(observer.takeRecords()))changed=true;
-   return !changed && document===doc && location.href===href && location.origin===origin &&
-     fields.every((e,i)=>e.form===forms[i]) && JSON.stringify(plan())===baseline;};
+   return !changed && document===doc && location.href===href && location.origin===origin && groupMatches();};
  const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value').set;
- return {origin, spec, valid, write(code){
+ return {origin, valid, write(code){
    if(used || !valid())return 'write_target_unverified';
    used=true;
-   const values=spec.mode==='single'?[code]:[...code];
+   const values=split?[...code]:[code];
    if(values.length!==fields.length)return false;
    for(const [i,e] of fields.entries()){
      if(!valid())return 'write_target_unverified';
@@ -111,7 +63,7 @@ OTP_FIELDS = r"""function(...fields) {
      if(!valid())return 'write_target_unverified';
      if(e.value!==values[i])return 'change_value_mismatch';
    }
-   if(!fields.every((e,i)=>e.value===values[i] && (spec.mode==='single' || e.validity.valid)))return 'write_state_unverified';
+   if(!fields.every((e,i)=>e.value===values[i]))return 'write_state_unverified';
    expected=values;
    return true;
  },verify(){
@@ -120,7 +72,7 @@ OTP_FIELDS = r"""function(...fields) {
    if(!values)return false;
    if(!valid())return 'readback_target_unverified';
    if(!fields.every((e,i)=>e.value===values[i]))return 'readback_value_mismatch';
-   return spec.mode==='single' || fields.every(e=>e.validity.valid);
+   return true;
  },close(){changed=true;expected=null;observer.disconnect();}};
 }"""
 
@@ -129,9 +81,6 @@ class OtpTarget(RetainedInputTarget):
     field_key = 'otp_nodes'
     binding = OTP_FIELDS
     write_diagnostic = 'write_unverified'
-
-    def spec(self):
-        return self.invoke(self.csid, self.cg, 'function(){return this.spec;}')
 
     def fill_code(self, code):
         self.check()
@@ -210,7 +159,6 @@ def fill(service, args, task):
         target = OtpTarget(capture, args, current)
         if getattr(target, 'offsite_root', False):
             raise ValueError('parent_origin_mismatch')
-        spec = target.spec()
         stage = 'native_consent'
         target.check()
         if not service.claim_otp_prompt(bound, generation, (task, service.otp_turn.get())):
@@ -237,10 +185,9 @@ def fill(service, args, task):
             status = requests[-1].status if requests and requests[-1].status in ('expired','cancelled') else 'refused'
             return json.dumps({'success':False, 'status':status, 'stage':stage})
         stage = 'validate_code'
-        if spec['mode'] == 'split':
-            code = code.strip().replace(' ', '').replace('-', '')
-        if spec['mode'] == 'split' and (not spec['min'] <= len(code) <= spec['max']
-                                       or not re.fullmatch(r'[0-9]+', code)):
+        # One entered Unicode code point per selected split input. Do not
+        # discard punctuation or evaluate the provider's code rules.
+        if len(nodes) > 1 and len(code) != len(nodes):
             status = 'code_mismatch'
             return json.dumps({'success':False, 'status':status, 'stage':stage})
         from agent.redact import register_vault_redaction_value

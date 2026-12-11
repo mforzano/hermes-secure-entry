@@ -163,32 +163,42 @@ class OtpTests(unittest.TestCase):
                 self.prompts.clear()
                 self.messages.clear()
                 args = self.install(markup + '<input name="postal-code" value="leave">')
-                args['otp_nodes'].reverse()  # site order, not tool argument order
                 result = self.fill(args)
                 self.assertEqual(result['status'], 'filled', result)
                 self.assert_fields(expected)
                 self.assertEqual((len(self.prompts), len(self.messages)), (1, 1))
 
-    def test_bad_plans_refuse_before_consent_and_link(self):
-        classic = '<input data-otp name="otp" maxlength="1">'
-        for markup in (
-            '<input data-otp aria-label="Verification code digit 6 of">',
-            '<input data-otp aria-label="Enter the 6.5-digit code">',
-            '<section>' + self.numbered([-1,2,3,4,5,6]) + '</section>',
-            '<section>' + self.numbered([1,2,3,4,5,5]) + '</section>',
-            '<section>' + self.numbered(range(1, 6)) + '</section>',
-            '<form>' + classic + '<input name="billing" value="leave">' + classic + '</form>',
-            '<form>' + classic + '</form><form>' + classic + '</form>',
-            '<form>' + classic + '<input name="otp" maxlength="1" value="leave">' + classic + '</form>',
-            '<form>' + classic + '<input data-otp name="promo-code" maxlength="1"></form>',
-            '<input data-otp name="country-code">',
-            '<input data-otp name="postal-code" autocomplete="one-time-code">',
-        ):
-            with self.subTest(markup=markup):
+    def test_incomplete_duplicate_reordered_and_mixed_targets_refuse_before_consent(self):
+        fields = '<input data-otp>' * 6
+        cases = (
+            ('<section>' + fields + '</section>', lambda a: a[1:]),
+            ('<section>' + fields + '</section>', lambda a: a[:-1]),
+            ('<section>' + fields + '</section>', lambda a: a[:2] + a[3:]),
+            ('<section>' + fields + '</section>', lambda a: [a[0]] + a),
+            ('<section>' + fields + '</section>', lambda a: a[::-1]),
+            ('<section><form>' + fields + '</form><form><input data-otp></form></section>', list),
+            ('<section><input data-otp readonly><input data-otp></section>', list),
+            ('<section><input data-otp disabled><input data-otp></section>', list),
+        )
+        for markup, select in cases:
+            with self.subTest(markup=markup, select=select):
                 args = self.install(markup)
+                initial_count = len(args['otp_nodes'])
+                args['otp_nodes'] = select(args['otp_nodes'])
                 self.assertEqual(self.fill(args)['status'], 'refused')
-                self.assert_fields(['']*len(args['otp_nodes']))
+                self.assert_fields([''] * initial_count)
         self.assertEqual((len(self.prompts), len(self.messages)), (0, 0))
+
+    def test_new_member_invalidates_retained_group_before_private_entry(self):
+        args = self.install('<section>' + '<input data-otp>'*6 + '</section>')
+        capture = self.fixture.capture
+        self.before_answer = lambda: capture.call('Runtime.evaluate', {
+            'expression': "document.querySelector('section').append(document.createElement('input')); true",
+        }, session_id=capture.page_session_id)
+        result = self.fill(args)
+        self.assertEqual((result['status'], result['stage']), ('refused', 'postconsent_target'))
+        self.assertEqual((len(self.prompts), len(self.messages)), (1, 0))
+        self.assertEqual(self.page.evaluate('window.writes'), 0)
 
     def test_single_field_passes_code_unchanged_for_site_validation(self):
         self.code = 'Ab-72!'
@@ -439,6 +449,56 @@ class OtpTests(unittest.TestCase):
         args = dict(parent=self.fixture.parent, frame=frame, origin='https://merchant.test',
                     frame_origin='https://provider.test', otp_nodes=[backend])
         return args, child
+
+    def test_split_cross_origin_same_renderer_does_not_require_field_hints(self):
+        # Same site, different origin: create the child world through the
+        # parent session explicitly, proving this is not an OOPIF fallback.
+        origin = 'https://widget.merchant.test'
+        url = origin + '/otp'
+        markup = '<section>' + ''.join(
+            f'<input id="otp-{i}" aria-label="{i + 1} digit"'
+            + (' autocomplete="one-time-code"' if i == 0 else '') + '>'
+            for i in range(6)
+        ) + '</section>'
+        self.fixture.context.route(url, lambda r: r.fulfill(content_type='text/html', body=markup))
+        self.page.evaluate("url=>document.body.innerHTML=`<input id='parent'><iframe src='${url}'></iframe>`", url)
+        self.page.frame_locator('iframe').locator('#otp-5').wait_for()
+        child = self.page.frame(url=url)
+        session = self.fixture.context.new_cdp_session(self.page)
+        try:
+            frame = session.send('Page.getFrameTree')['frameTree']['childFrames'][0]['frame']['id']
+            world = session.send('Page.createIsolatedWorld', {'frameId': frame})['executionContextId']
+            root = session.send('DOM.getDocument')['root']['nodeId']
+            parent_node = session.send('DOM.querySelector', {'nodeId': root, 'selector': '#parent'})['nodeId']
+            foreign = session.send('DOM.describeNode', {'nodeId': parent_node})['node']['backendNodeId']
+            nodes = []
+            for i in range(6):
+                ref = session.send('Runtime.evaluate', {
+                    'contextId': world, 'expression': f'document.getElementById("otp-{i}")',
+                })['result']['objectId']
+                nodes.append(session.send('DOM.describeNode', {'objectId': ref})['node']['backendNodeId'])
+        finally:
+            session.detach()
+        args = dict(parent=self.fixture.parent, frame=frame, origin='https://merchant.test',
+                    frame_origin=origin, otp_nodes=nodes)
+        self.assertTrue(child.evaluate("[...document.querySelectorAll('input')].every(e=>e.maxLength===-1)"))
+        for bad in (dict(args, otp_nodes=[foreign, *nodes[1:]]),
+                    dict(args, frame_origin='https://merchant.test')):
+            result = self.fill(bad, turn='same-renderer')
+            self.assertEqual((result['status'], result['stage']), ('refused', 'target_binding'))
+        self.assertEqual((len(self.prompts), len(self.messages)), (0, 0))
+        result = self.fill(args, turn='same-renderer')
+        self.assertEqual(result['status'], 'filled', result)
+        self.assertTrue(child.evaluate("code=>[...document.querySelectorAll('input')].every((e,i)=>e.value===code[i])", self.code))
+        self.assertTrue(self.page.evaluate('document.querySelector("#parent").value===""'))
+        self.assertEqual((len(self.prompts), len(self.messages)), (1, 1))
+
+    def test_explicit_mapping_leaves_format_validation_to_site(self):
+        self.code = 'Ab-72!'
+        args = self.install('<section>' + '<input data-otp pattern="[0-9]">'*6 + '</section>')
+        result = self.fill(args)
+        self.assertEqual(result['status'], 'filled', result)
+        self.assert_fields(list(self.code))
 
     def test_parent_change_after_child_readback_is_unknown(self):
         from importlib import import_module

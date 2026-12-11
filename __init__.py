@@ -26,7 +26,7 @@ def register(ctx):
           'frame':{'type':'string','description':'Exact root frame ID or direct iframe ID of the selected OTP document.'},
           'frame_origin':{'type':'string','description':'Exact HTTPS origin of the selected OTP document.'},
           'otp_nodes':{'type':'array','minItems':1,'maxItems':12,'uniqueItems':True,'items':{'type':'integer','minimum':1},
-                       'description':'CDP backendNodeId for the intended OTP input or every member of one complete split widget; no other controls.'}},
+                       'description':'CDP backendNodeId for one intended OTP input or every member of one complete scoped split widget, in DOM order. Select by inspection; no OTP markers are required.'}},
          ['origin','parent','frame','frame_origin','otp_nodes']),
         ('secure_entry_login_fill', service.login_fill,
          'Explicit saved-password fill for SIGN-IN only when ordinary browser_vault cannot recognize the inspected sign-in field. '
