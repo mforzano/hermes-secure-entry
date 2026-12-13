@@ -95,6 +95,7 @@ class RetainedInputTarget(Target):
     def bind_fields(self, context, sid):
         nodes = []
         try:
+            self.binding_step = "node_resolution"
             for backend in self.nodes:
                 node = self.call(
                     "DOM.resolveNode",
@@ -106,6 +107,7 @@ class RetainedInputTarget(Target):
                     sid,
                 )["object"]["objectId"]
                 nodes.append(node)
+            self.binding_step = "field_binding"
             return self.remote(
                 "Runtime.callFunctionOn",
                 {

@@ -147,6 +147,82 @@ class OtpTests(unittest.TestCase):
         self.assertEqual(self.page.evaluate('window.writes'), 1)
         self.assertEqual(next(iter(self.service.broker.requests.values())).status, 'filled')
 
+    def test_closed_default_tab_reports_session_failure_before_consent(self):
+        capture = self.fixture.capture
+        default = capture.call('Target.getTargetInfo', {}, session_id=capture.page_session_id)['result']['targetInfo']
+        selected = self.fixture.context.new_page()
+        selected.goto('https://merchant.test/otp')
+        self.page = selected
+        session = self.fixture.context.new_cdp_session(selected)
+        try:
+            selected_id = session.send('Target.getTargetInfo')['targetInfo']['targetId']
+        finally:
+            session.detach()
+        self.assertNotEqual(selected_id, default['targetId'])
+        args = dict(self.install('<input data-otp type="number" aria-label="Verification Code">'),
+                    parent=selected_id)
+        capture.call('Target.closeTarget', {'targetId': default['targetId']})
+        self.assertTrue(capture.is_valid())
+        with self.assertRaises(RuntimeError):
+            capture.call('Target.getTargetInfo', {}, session_id=capture.page_session_id)
+        self.assertEqual(self.fill(args), {'success': False, 'status': 'refused',
+                                           'stage': 'target_binding', 'error_type': 'default_page_session'})
+        self.assertEqual((self.prompts, self.messages), ([], []))
+        self.assert_fields([''])
+
+    def test_binding_diagnostic_distinguishes_node_resolution_and_origin(self):
+        args = self.install('<input data-otp type="number">')
+        for overrides, expected in (
+            ({'otp_nodes': [2147483647]}, 'node_resolution'),
+            ({'frame_origin': 'https://elsewhere.test'}, 'document_origin'),
+            ({'parent': '0' * 32}, 'selected_page'),
+            ({'frame': '0' * 32}, 'frame_lineage'),
+        ):
+            with self.subTest(expected=expected):
+                result = self.fill({**args, **overrides})
+                self.assertEqual(result, {'success': False, 'status': 'refused',
+                                          'stage': 'target_binding', 'error_type': expected})
+        self.assertEqual((self.prompts, self.messages), ([], []))
+        self.assert_fields([''])
+
+    def test_preconsent_diagnostic_distinguishes_capture_transport_and_session_loss(self):
+        from tools.browser_supervisor import SUPERVISOR_REGISTRY
+
+        args = self.install('<input data-otp type="number">')
+        cls = type(self.fixture.capture)
+        native_call = cls.call
+
+        for error, expected in ((TimeoutError, 'cdp_timeout'), (ConnectionError, 'cdp_connection_lost')):
+            with self.subTest(expected=expected):
+                def transport_failure(capture, method, *args, **kwargs):
+                    if method == 'Target.getTargetInfo':
+                        raise error('SYNTHETIC_PRIVATE_TRANSPORT_MESSAGE')
+                    return native_call(capture, method, *args, **kwargs)
+
+                with patch.object(cls, 'call', transport_failure):
+                    self.assertEqual(self.fill(args), {'success': False, 'status': 'refused',
+                                                       'stage': 'target_binding', 'error_type': expected})
+
+        def lose_capture(capture, method, *args, **kwargs):
+            if method == 'Target.getTargetInfo':
+                SUPERVISOR_REGISTRY.stop('synthetic-payment')
+            return native_call(capture, method, *args, **kwargs)
+
+        with patch.object(cls, 'call', lose_capture):
+            self.assertEqual(self.fill(args), {'success': False, 'status': 'refused',
+                                               'stage': 'target_binding', 'error_type': 'capture_invalidated'})
+        self.assertEqual(self.fill(args), {'success': False, 'status': 'refused',
+                                           'stage': 'browser_capture', 'error_type': 'capture_unavailable'})
+        self.assertEqual((self.prompts, self.messages), ([], []))
+        self.assert_fields([''])
+
+    def test_unwritable_exact_input_reports_field_binding_without_consent(self):
+        args = self.install('<input data-otp type="number" readonly>')
+        self.assertEqual(self.fill(args), {'success': False, 'status': 'refused',
+                                           'stage': 'target_binding', 'error_type': 'field_binding'})
+        self.assertEqual((self.prompts, self.messages), ([], []))
+        self.assert_fields([''])
+
     @staticmethod
     def numbered(positions=range(1, 7)):
         return ''.join(f'<input data-otp aria-label="Enter code Enter digit {i} of 6">' for i in positions)

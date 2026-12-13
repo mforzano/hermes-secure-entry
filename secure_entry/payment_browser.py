@@ -328,8 +328,9 @@ class WriteRefused(ValueError):
 class BindingRefused(ValueError):
     """Only fixed public categories; never forward CDP exceptions or DOM data."""
 
-    def __init__(self, category):
+    def __init__(self, category, *, detail=None):
         self.category = category
+        self.detail = detail
         super().__init__("target_refused")
 
 
@@ -348,21 +349,26 @@ class Target:
         self.closed = False
         self.started = False
         category = "selected_parent"
+        self.binding_step = "selected_page"
         try:
             info = self.call("Target.getTargetInfo", {"targetId": parent})["targetInfo"]
             if info["targetId"] != parent or info["type"] != "page":
                 raise ValueError("target_refused")
+            self.binding_step = "default_page_session"
             default = self.call("Target.getTargetInfo", {}, self.psid)["targetInfo"]
             if default["targetId"] != parent:
                 # Attach only this explicit page on the captured socket. No page
                 # enumeration, endpoint lookup, focus change or new browser.
+                self.binding_step = "page_attachment"
                 self.psid = self.attach_frame(parent)
                 self.parent_attached = True
                 self.csid = self.psid
+            self.binding_step = "selected_page_session"
             selected = self.call("Target.getTargetInfo", {}, self.psid)["targetInfo"]
             if selected["targetId"] != parent or selected["type"] != "page":
                 raise ValueError("target_refused")
             category = "frame_lineage"
+            self.binding_step = "frame_lineage"
             tree = self.call("Page.getFrameTree", {}, self.psid)["frameTree"]
             root = tree["frame"]["id"]
             if frame == root:
@@ -371,12 +377,15 @@ class Target:
                 # checked independently against the private card's binding;
                 # offsite roots have no live merchant ancestry to retain.
                 self.offsite_root = provider != merchant
+                self.binding_step = "document_world"
                 context = self.world(root, self.psid)
                 category = "form_layout"
                 self.cg = self.bind_fields(context, self.psid)
                 self.pg = self.cg
+                self.binding_step = "document_origin"
                 if self.invoke(self.psid, self.cg, "function(){return this.origin;}") != provider:
                     raise ValueError("target_refused")
+                self.binding_step = "target_retention"
                 self.check()
                 return
             owner = self.call("DOM.getFrameOwner", {"frameId": frame}, self.psid)[
@@ -402,6 +411,7 @@ class Target:
                 )
             finally:
                 self.call("Runtime.releaseObject", {"objectId": node}, self.psid)
+            self.binding_step = "document_world"
             try:
                 context = self.world(frame, self.csid)
             except Exception:
@@ -411,18 +421,26 @@ class Target:
             category = "form_layout"
             self.cg = self.bind_fields(context, self.csid)
             category = "frame_lineage"
+            self.binding_step = "document_origin"
             if (
                 self.invoke(self.csid, self.cg, "function(){return this.origin;}")
                 != provider
             ):
                 raise ValueError("target_refused")
+            self.binding_step = "target_retention"
             self.check()
-        except Exception:
-            self.close()
-            raise BindingRefused(category) from None
+        except Exception as exc:
+            try:
+                detail = self.binding_failure_detail(exc)
+            finally:
+                self.close()
+            raise BindingRefused(category, detail=detail) from None
         except BaseException:
             self.close()
             raise
+
+    def binding_failure_detail(self, exc):
+        return self.binding_step
 
     def bind_fields(self, context, sid):
         if self.field_mapping is None:

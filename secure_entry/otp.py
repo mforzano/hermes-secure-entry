@@ -6,6 +6,7 @@ import threading
 import time
 
 from .native import approval_wait_module, owner, validate_origin
+from .payment_browser import BindingRefused
 from .signup import RetainedInputTarget, validate_nodes
 
 
@@ -82,6 +83,15 @@ class OtpTarget(RetainedInputTarget):
     binding = OTP_FIELDS
     write_diagnostic = 'write_unverified'
 
+    def binding_failure_detail(self, exc):
+        if not self.capture.is_valid():
+            return 'capture_invalidated'
+        if isinstance(exc, TimeoutError):
+            return 'cdp_timeout'
+        if isinstance(exc, ConnectionError):
+            return 'cdp_connection_lost'
+        return super().binding_failure_detail(exc)
+
     def fill_code(self, code):
         self.check()
         self.started = True  # A missing or failed reply is not evidence of no disclosure.
@@ -154,13 +164,14 @@ def fill(service, args, task):
                 raise ValueError('browser_wire_debug')
 
         current()
+        stage = 'browser_capture'
         capture = SUPERVISOR_REGISTRY.capture(task)
         stage = 'target_binding'
         target = OtpTarget(capture, args, current)
         if getattr(target, 'offsite_root', False):
-            raise ValueError('parent_origin_mismatch')
-        stage = 'native_consent'
+            raise BindingRefused('frame_lineage', detail='document_origin')
         target.check()
+        stage = 'native_consent'
         if not service.claim_otp_prompt(bound, generation, (task, service.otp_turn.get())):
             return json.dumps({'success':False, 'status':'refused', 'stage':stage,
                                'error_type':'otp_prompt_already_attempted'})
@@ -199,11 +210,22 @@ def fill(service, args, task):
         current()
         status = 'filled'
         return json.dumps({'success':True, 'status':status, 'filled_fields':len(nodes), 'submitted':False})
-    except Exception:  # Never propagate raw CDP, transport or secret-bearing errors.
+    except Exception as exc:  # Never propagate raw CDP, transport or secret-bearing errors.
         status = 'write_unknown' if target is not None and target.started else 'refused'
         result = {'success':False, 'status':status, 'stage':stage}
         if status == 'write_unknown':
             result['error_type'] = target.write_diagnostic
+        elif stage == 'browser_capture':
+            result['error_type'] = 'capture_unavailable'
+        elif stage == 'target_binding':
+            detail = (exc.detail if isinstance(exc, BindingRefused)
+                      else target.binding_failure_detail(exc) if target is not None else None)
+            result['error_type'] = detail if type(detail) is str and detail in {
+                'selected_page', 'page_attachment', 'frame_lineage', 'document_world',
+                'node_resolution', 'field_binding', 'document_origin', 'target_retention',
+                'capture_invalidated', 'default_page_session', 'selected_page_session',
+                'cdp_timeout', 'cdp_connection_lost',
+            } else 'binding_unverified'
         return json.dumps(result)
     finally:
         active.clear()
