@@ -34,10 +34,11 @@ def main():
     first = approved['hosts'][0]['tag'][1:]
     last = approved['hosts'][-1]['tag'][1:]
     major, minor, low = map(int, first.split('.'))
-    high = int(last.rsplit('.', 1)[-1])
+    high_major, high_minor, high = map(int, last.split('.'))
     before = f'{major}.{minor}.{low - 1}' if low else f'{major}.{minor - 1}.999999' if minor else f'{major - 1}.999999.999999' if major else None
-    after = f'{major}.{minor}.{high + 1}'
-    for outside in (before, after):
+    after = f'{high_major}.{high_minor}.{high + 1}'
+    excluded = [part[2:] for part in spec.split(',') if part.startswith('!=')]
+    for outside in (before, after, *excluded):
         if outside and plugins_manifest.version_satisfies(spec, outside):
             raise SystemExit(f'Runtime incorrectly admits outside version {outside}')
     doctor = doctor_plugin('.')
