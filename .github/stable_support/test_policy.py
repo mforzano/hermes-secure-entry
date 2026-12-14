@@ -6,6 +6,47 @@ BASE = b'name: secure-entry\nversion: 0.5.19\nrequires_hermes: "==0.23.2"\nprovi
 
 
 class PolicyTests(unittest.TestCase):
+    def test_generated_manifest_and_registration_agree_on_exact_versions(self):
+        import importlib.util
+        from pathlib import Path
+        import sys
+        from tempfile import TemporaryDirectory
+        from types import SimpleNamespace
+        from unittest.mock import Mock, patch
+
+        root = Path(__file__).resolve().parents[2]
+        with TemporaryDirectory() as tmp:
+            entry = Path(tmp) / '__init__.py'
+            entry.write_bytes((root / '__init__.py').read_bytes())
+            spec = importlib.util.spec_from_file_location('candidate', entry)
+            assert spec and spec.loader
+            plugin = importlib.util.module_from_spec(spec)
+            host = SimpleNamespace()
+            service = SimpleNamespace(Service=Mock())
+            with patch.dict(sys.modules, {'candidate': plugin, 'candidate.secure_entry.service': service,
+                                          'hermes_cli.plugins_manifest': host, 'hermes_constants': Mock()}):
+                spec.loader.exec_module(plugin)
+                data = BASE.replace(b'==0.23.2', b'>=0.23.2,<=1.0.0,!=0.23.3,!=0.23.4,!=0.23.5,!=0.23.6')
+                versions = ['0.23.2', '1.0.0']
+                for n in range(7):
+                    if n:
+                        data, versions = proposal(data, f'v1.0.{n}')
+                    (entry.parent / 'plugin.yaml').write_bytes(data)
+                    for version in versions + ['0.23.3', '0.23.7', '0.24.0', 'unknown',
+                                               f'1.0.{n}rc1', f'1.0.{n+1}', '1.1.0']:
+                        host.running_hermes_version = lambda: version
+                        ctx = Mock()
+                        ctx.get_config.side_effect = LookupError('reached configuration')
+                        expected = LookupError if version in versions else RuntimeError
+                        with self.subTest(n=n, version=version), self.assertRaises(expected):
+                            plugin.register(ctx)
+                for invalid in (data.replace(b'1.0.6', b'1.0.7'), data.replace(b',!=0.23.4', b''), data + data):
+                    (entry.parent / 'plugin.yaml').write_bytes(invalid)
+                    host.running_hermes_version = lambda: '1.0.0'
+                    with self.assertRaises(RuntimeError):
+                        plugin.register(Mock())
+                service.Service.assert_not_called()
+
     def test_adjacent_patch_changes_only_gate(self):
         manifest, versions = proposal(BASE, 'v0.23.3')
         self.assertEqual(manifest, BASE.replace(b'==0.23.2', b'>=0.23.2,<=0.23.3'))

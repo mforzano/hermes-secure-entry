@@ -20,6 +20,28 @@ def releases(endpoint, **kwargs):
 
 
 class AutomationTests(unittest.TestCase):
+    def test_split_baseline_retains_exclusions_and_every_admitted_host(self):
+        source = b'requires_hermes: ">=0.23.2,<=1.0.0,!=0.23.3,!=0.23.4,!=0.23.5,!=0.23.6"\n'
+        tags = ['v0.23.2', 'v1.0.0', 'v1.0.1', 'v1.0.2']
+
+        def api(endpoint):
+            tag = endpoint.split('/')[-1]
+            if '/releases/' in endpoint:
+                return dict(tag_name='v1.0.4' if tag == 'latest' else tag, draft=False, prerelease=False)
+            self.assertEqual(endpoint, f'{UPSTREAM}/git/ref/tags/{tag}')
+            return {'object': {'type': 'commit', 'sha': str(tags.index(tag)) * 40}}
+
+        for n in (1, 2):
+            approved, payload = plan(api, BASE_SHA, source)
+            self.assertEqual([h['tag'] for h in approved['hosts']], tags[:2+n])
+            self.assertEqual(payload, source.replace(f'<=1.0.{n-1}'.encode(), f'<=1.0.{n}'.encode()))
+            self.assertEqual(payload, f'requires_hermes: "{approved["spec"]}"\n'.encode())
+            source = payload
+        for bad in (source.replace(b',!=0.23.4', b''), source.replace(b'1.0.2', b'1.1.0'),
+                    source.replace(b'1.0.2', b'1.0.6')):
+            with self.assertRaises(ValueError):
+                plan(api, BASE_SHA, bad, requested='v1.0.7')
+
     def test_plan_resolves_exact_official_commits(self):
         approved, payload = plan(releases, BASE_SHA, BASE)
         self.assertEqual(approved['hosts'], [dict(tag='v0.23.2', sha='b' * 40), dict(tag='v0.23.3', sha='c' * 40)])

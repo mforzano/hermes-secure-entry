@@ -88,7 +88,13 @@ class ServiceTests(unittest.TestCase):
         try:
             result = json.loads(service.request({'origin':'https://example.invalid'}))
             service.ended(session_id='synthetic-session', turn_id='turn', completed=True)
-            runner = SimpleNamespace(
+            # Keep the real slash-confirm revocation path on hosts that check
+            # it before looking up the session, even when no agent is active.
+            class Runner(SimpleNamespace, GatewaySlashCommandsMixin):
+                pass
+
+            runner = Runner(
+                _session_key_for_source=Mock(return_value='synthetic-key'),
                 async_session_store=SimpleNamespace(get_or_create_session=AsyncMock(return_value=SimpleNamespace(
                     session_key='synthetic-key', session_id='synthetic-session'))),
                 _running_agents={}, _same_chat_runs=Mock(return_value=[]),
@@ -103,8 +109,15 @@ class ServiceTests(unittest.TestCase):
             constants = ModuleType('gateway.run')
             constants._AGENT_PENDING_SENTINEL = object()
             constants._INTERRUPT_REASON_STOP = 'stop_command'
-            with synthetic_gateway_run(constants), patch('tools.async_delegation.interrupt_for_session', return_value=0):
-                asyncio.run(GatewaySlashCommandsMixin._handle_stop_command(runner, event))
+            try:
+                from agent.subagents import background
+            except ImportError:  # Hermes 0.23.2
+                from importlib import import_module
+                background = import_module('tools.async_delegation')
+            with synthetic_gateway_run(constants), patch.object(background, 'interrupt_for_session', return_value=0) as interrupt:
+                asyncio.run(runner._handle_stop_command(event))
+            interrupt.assert_called_once_with(session_key='synthetic-key', reason='stop_command',
+                                              parent_session_id='synthetic-session')
             runner._interrupt_and_clear_session.assert_not_awaited()
             self.assertEqual(json.loads(service.status({'request_id':result['request_id']}))['status'], 'pending')
             for filename in ('README.md', 'SECURITY.md'):

@@ -15,12 +15,16 @@ class HermesCompatibilityTests(unittest.TestCase):
         manifest = yaml.safe_load((Path(__file__).parents[1] / 'plugin.yaml').read_text(encoding='utf-8'))
         spec = manifest['requires_hermes']
         supported = SpecifierSet(spec)
-        for admitted in ('0.23.2', '1.0.0'):
+        ceiling, = [item.version for item in supported if item.operator == '<=']
+        major, minor, patch = map(int, ceiling.split('.'))
+        self.assertEqual((major, minor), (1, 0))
+        self.assertLessEqual(patch, 6)  # Eight hosts including the legacy release.
+        for admitted in ('0.23.2', *(f'1.0.{n}' for n in range(patch + 1))):
             with self.subTest(admitted=admitted):
                 self.assertIn(admitted, supported)
                 self.assertTrue(version_satisfies(spec, admitted))
         for other_release in ('0.22.5', '0.22.6', '0.23.0', '0.23.1',
-                              '0.23.3', '0.23.4', '0.23.5', '0.23.6', '1.0.1'):
+                              '0.23.3', '0.23.4', '0.23.5', '0.23.6', f'1.0.{patch + 1}'):
             with self.subTest(other_release=other_release):
                 self.assertNotIn(other_release, supported)
                 self.assertFalse(version_satisfies(spec, other_release))
