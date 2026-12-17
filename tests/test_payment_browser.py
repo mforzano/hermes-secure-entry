@@ -907,6 +907,7 @@ class PaymentBrowserTests(unittest.TestCase):
                     stage="target_binding",
                     refusal=category,
                     payment_diagnostic_version=PAYMENT_DIAGNOSTIC_VERSION,
+                    **({"binding_step": "selected_page"} if category == "selected_parent" else {}),
                 ),
             )
 

@@ -147,7 +147,7 @@ class OtpTests(unittest.TestCase):
         self.assertEqual(self.page.evaluate('window.writes'), 1)
         self.assertEqual(next(iter(self.service.broker.requests.values())).status, 'filled')
 
-    def test_closed_default_tab_reports_session_failure_before_consent(self):
+    def test_closed_default_tab_still_binds_exact_selected_page(self):
         capture = self.fixture.capture
         default = capture.call('Target.getTargetInfo', {}, session_id=capture.page_session_id)['result']['targetInfo']
         selected = self.fixture.context.new_page()
@@ -165,10 +165,10 @@ class OtpTests(unittest.TestCase):
         self.assertTrue(capture.is_valid())
         with self.assertRaises(RuntimeError):
             capture.call('Target.getTargetInfo', {}, session_id=capture.page_session_id)
-        self.assertEqual(self.fill(args), {'success': False, 'status': 'refused',
-                                           'stage': 'target_binding', 'error_type': 'default_page_session'})
-        self.assertEqual((self.prompts, self.messages), ([], []))
-        self.assert_fields([''])
+        result = self.fill(args)
+        self.assertEqual(result.get('status'), 'filled', result)
+        self.assertEqual((len(self.prompts), len(self.messages)), (1, 1))
+        self.assert_fields([self.code])
 
     def test_binding_diagnostic_distinguishes_node_resolution_and_origin(self):
         args = self.install('<input data-otp type="number">')

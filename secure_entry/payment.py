@@ -20,7 +20,7 @@ from .payment_file import PrivateCard, PrivateFileRefused
 from .payment_browser import BindingRefused, Target, WriteRefused
 
 
-PAYMENT_DIAGNOSTIC_VERSION = "0.5.16+expiry-format"
+PAYMENT_DIAGNOSTIC_VERSION = "0.5.16+selected-tab"
 
 
 class RetrievalRefused(ValueError):
@@ -293,6 +293,10 @@ class LocalPayment:
                     diagnostic["subprocess_exit_status"] = exc.exit_status
             elif isinstance(exc, BindingRefused):
                 diagnostic = {"refusal": exc.category}
+                if exc.category == "selected_parent" and exc.detail in (
+                    "selected_page", "default_page_session", "page_attachment", "selected_page_session"
+                ):
+                    diagnostic["binding_step"] = exc.detail
             elif stage == "write":
                 diagnostic = {"refusal": "write_failed"}
                 if isinstance(exc, WriteRefused):

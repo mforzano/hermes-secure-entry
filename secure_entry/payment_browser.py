@@ -355,8 +355,16 @@ class Target:
             if info["targetId"] != parent or info["type"] != "page":
                 raise ValueError("target_refused")
             self.binding_step = "default_page_session"
-            default = self.call("Target.getTargetInfo", {}, self.psid)["targetInfo"]
-            if default["targetId"] != parent:
+            # An unrelated default tab can close while the captured socket and
+            # the explicitly selected checkout remain live. Never switch targets.
+            try:
+                default_id = self.call("Target.getTargetInfo", {}, self.psid)["targetInfo"]["targetId"]
+            except RuntimeError:
+                self.guard()
+                if not self.capture.is_valid():
+                    raise
+                default_id = None
+            if default_id != parent:
                 # Attach only this explicit page on the captured socket. No page
                 # enumeration, endpoint lookup, focus change or new browser.
                 self.binding_step = "page_attachment"
