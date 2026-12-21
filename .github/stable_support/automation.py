@@ -9,7 +9,7 @@ import re
 import subprocess
 from urllib.parse import urlencode
 
-from policy import discovery_tag, proposal, stable_tag, VERSION
+from policy import discovery_tag, proposal, stable_tag, GATE, VERSION
 
 REPO = 'mforzano/hermes-secure-entry'
 UPSTREAM = 'repos/NousResearch/hermes-agent'
@@ -54,8 +54,11 @@ def plan(fetch, base, source, requested=''):
     if proposed is None:
         return None
     data, versions = proposed
+    gate = GATE.search(data)
+    if gate is None:
+        raise ValueError('Missing candidate admission range')
     return ({'base': base, 'tag': tag, 'manifest_sha256': hashlib.sha256(data).hexdigest(),
-             'spec': f'>={versions[0]},<={versions[-1]}',
+             'spec': gate[1].decode('ascii'),
              'hosts': [resolve_host(fetch, f'v{v}') for v in versions]}, data)
 
 

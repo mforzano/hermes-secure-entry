@@ -1,12 +1,26 @@
 """Native Hermes secure-entry plugin. No core overrides or startup sockets."""
+from pathlib import Path
+import re
+
 from .secure_entry.service import Service
+
+
+def _supported_versions():
+    # The loader has no OR operator. Expand only the reviewed split gate,
+    # never the intervening releases or more than the eight-host CI budget.
+    manifest = Path(__file__).with_name('plugin.yaml').read_text(encoding='utf-8')
+    gate = re.search(r'^requires_hermes: ">=0\.23\.2,<=1\.0\.([0-6]),'
+                     r'!=0\.23\.3,!=0\.23\.4,!=0\.23\.5,!=0\.23\.6"$', manifest, re.MULTILINE)
+    if not gate or manifest.count('requires_hermes') != 1:
+        raise RuntimeError('Unexpected Secure Entry Hermes compatibility declaration')
+    return ('0.23.2', *(f'1.0.{n}' for n in range(int(gate[1]) + 1)))
 
 
 def register(ctx):
     from hermes_cli.plugins_manifest import running_hermes_version
-    # The manifest supports conjunctions only, not a union of exact versions.
-    if running_hermes_version() not in ('0.23.2', '1.0.0'):
-        raise RuntimeError('Secure Entry supports Hermes 0.23.2 and 1.0.0 only')
+    supported = _supported_versions()
+    if running_hermes_version() not in supported:
+        raise RuntimeError(f"Secure Entry supports Hermes {', '.join(supported)} only")
     from hermes_constants import get_hermes_home
     service = Service(ctx.get_config('public_base_url', default='https://example.invalid:9443'),
                       str(get_hermes_home()), port=ctx.get_config('port', default=8769))
