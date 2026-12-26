@@ -45,7 +45,48 @@ class PolicyTests(unittest.TestCase):
                     host.running_hermes_version = lambda: '1.0.0'
                     with self.assertRaises(RuntimeError):
                         plugin.register(Mock())
+                # The next 1.1 patch proposal must activate all three retained
+                # official tags and the new patch, never a gap or prerelease.
+                latest = BASE.replace(
+                    b'==0.23.2',
+                    b'>=0.23.2,<=1.1.1,!=0.23.3,!=0.23.4,!=0.23.5,!=0.23.6,'
+                    b'!=1.0.1,!=1.0.2,!=1.0.3,!=1.0.4,!=1.0.5,!=1.0.6,!=1.0.7,!=1.0.8,!=1.1.0',
+                )
+                candidate, versions = proposal(latest, 'v1.1.2')
+                (entry.parent / 'plugin.yaml').write_bytes(candidate)
+                for version in versions + ['0.23.7', '0.24.0', '1.0.8', '1.0.9', '1.1.0',
+                                           '1.1.2rc1', '1.1.3', 'unknown']:
+                    host.running_hermes_version = lambda: version
+                    ctx = Mock()
+                    ctx.get_config.side_effect = LookupError('reached configuration')
+                    expected = LookupError if version in versions else RuntimeError
+                    with self.subTest(version=version), self.assertRaises(expected):
+                        plugin.register(ctx)
+                for invalid in (candidate.replace(b'<=1.1.2', b'<=1.1.7'),
+                                candidate.replace(b',!=1.1.0', b''), candidate + candidate):
+                    (entry.parent / 'plugin.yaml').write_bytes(invalid)
+                    host.running_hermes_version = lambda: '1.1.1'
+                    with self.assertRaisesRegex(RuntimeError, 'Unexpected Secure Entry Hermes compatibility'):
+                        plugin.register(Mock())
                 service.Service.assert_not_called()
+
+    def test_reviewed_1_1_train_preserves_older_hosts_and_excluded_gaps(self):
+        from policy import discovery_tag
+
+        spec = (b'>=0.23.2,<=1.1.1,!=0.23.3,!=0.23.4,!=0.23.5,!=0.23.6,'
+                b'!=1.0.1,!=1.0.2,!=1.0.3,!=1.0.4,!=1.0.5,!=1.0.6,!=1.0.7,!=1.0.8,!=1.1.0')
+        data = BASE.replace(b'==0.23.2', spec)
+        self.assertEqual(discovery_tag(data, 'v1.2.0'), 'v1.1.2')
+        candidate, versions = proposal(data, 'v1.1.2')
+        self.assertEqual(candidate, data.replace(b'<=1.1.1', b'<=1.1.2'))
+        self.assertEqual(versions, ['0.23.2', '1.0.0', '1.1.1', '1.1.2'])
+        for admitted in ('v0.23.2', 'v1.0.0', 'v1.1.1'):
+            self.assertIsNone(proposal(data, admitted))
+        for gap in ('v0.23.7', 'v1.0.8', 'v1.1.0', 'v1.1.3', 'v1.2.0'):
+            with self.subTest(gap=gap), self.assertRaises(ValueError):
+                proposal(data, gap)
+        with self.assertRaises(ValueError):
+            proposal(data.replace(b'<=1.1.1', b'<=1.1.6'), 'v1.1.7')
 
     def test_adjacent_patch_changes_only_gate(self):
         manifest, versions = proposal(BASE, 'v0.23.3')

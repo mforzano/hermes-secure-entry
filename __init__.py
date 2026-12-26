@@ -9,11 +9,18 @@ def _supported_versions():
     # The loader has no OR operator. Expand only the reviewed split gate,
     # never the intervening releases or more than the eight-host CI budget.
     manifest = Path(__file__).with_name('plugin.yaml').read_text(encoding='utf-8')
-    gate = re.search(r'^requires_hermes: ">=0\.23\.2,<=1\.0\.([0-6]),'
-                     r'!=0\.23\.3,!=0\.23\.4,!=0\.23\.5,!=0\.23\.6"$', manifest, re.MULTILINE)
+    gate = re.search(r'^requires_hermes: "([^"\n]+)"$', manifest, re.MULTILINE)
     if not gate or manifest.count('requires_hermes') != 1:
         raise RuntimeError('Unexpected Secure Entry Hermes compatibility declaration')
-    return ('0.23.2', *(f'1.0.{n}' for n in range(int(gate[1]) + 1)))
+    legacy_exclusions = ',!=0.23.3,!=0.23.4,!=0.23.5,!=0.23.6'
+    legacy = re.fullmatch(r'>=0\.23\.2,<=1\.0\.([0-6])' + re.escape(legacy_exclusions), gate[1])
+    if legacy:
+        return ('0.23.2', *(f'1.0.{n}' for n in range(int(legacy[1]) + 1)))
+    exclusions = legacy_exclusions + ''.join(f',!=1.0.{n}' for n in range(1, 9)) + ',!=1.1.0'
+    reviewed = re.fullmatch(r'>=0\.23\.2,<=1\.1\.([1-6])' + re.escape(exclusions), gate[1])
+    if reviewed:
+        return ('0.23.2', '1.0.0', *(f'1.1.{n}' for n in range(1, int(reviewed[1]) + 1)))
+    raise RuntimeError('Unexpected Secure Entry Hermes compatibility declaration')
 
 
 def register(ctx):
