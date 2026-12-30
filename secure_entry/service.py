@@ -6,7 +6,8 @@ from contextvars import ContextVar
 from .broker import Broker
 from .card_nicknames import CardNicknames
 from .server import Server
-from .native import MissingSessionID, MissingSessionBinding, add_login, add_card, owner, validate_origin
+from .native import (LEGACY_DM, MissingSessionID, MissingSessionBinding, add_login, add_card,
+                     deliver_ordinary_dm, owner, validate_origin)
 
 BLOCKERS = {
     'update_login': 'Native VaultStore exposes add/remove, but no public atomic same-record update API. Existing records are not deleted.',
@@ -157,11 +158,28 @@ class Service:
                     self.ids = {rid: item for rid, item in self.ids.items() if item[0] in self.broker.requests}
                 request_id = secrets.token_hex(16)
                 self.ids[request_id] = (request.token, bound)
-            return json.dumps({'status':'pending', 'request_id':request_id, 'url':self.broker.url(request),
-                               'origin':origin, 'operation':operation, 'expires_in_seconds':600,
-                               'instruction':('Send this one-use link only in this originating conversation. '
-                                    + ('The page changes only the selected reusable card nickname.' if rename else
-                                       'The page saves a new native vault item; it does not sign in.'))})
+            result = {'status':'pending', 'request_id':request_id, 'origin':origin,
+                      'operation':operation, 'expires_in_seconds':600}
+            purpose = ('The page changes only the selected reusable card nickname.' if rename else
+                       'The page saves a new native vault item; it does not sign in.')
+            url = self.broker.url(request)
+            if bound.platform in LEGACY_DM:
+                result.update(url=url, instruction='Send this one-use link only in this originating conversation. ' + purpose)
+            else:
+                try:
+                    delivered = deliver_ordinary_dm(bound, purpose + ' The link expires in 10 minutes.\n\n' + url)
+                except Exception:
+                    delivered = False
+                if not delivered:
+                    with self.broker.lock:
+                        if request.status in ('pending', 'received'):
+                            self.broker.finish(request.token, 'cancelled')
+                        state = request.status
+                    return json.dumps({'status': state if state not in ('pending', 'received') else 'unavailable',
+                                       'error_type': 'notice_unconfirmed'})
+                result['status'] = self.broker.status(request.token)['status']
+                result['instruction'] = 'The private form was sent directly to the originating DM. ' + purpose
+            return json.dumps(result)
         except MissingSessionID:
             return json.dumps({'status':'unavailable', 'error_type':'missing_session_id'})
         except MissingSessionBinding:

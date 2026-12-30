@@ -127,16 +127,16 @@ def register(ctx):
          'Keep handles out of user-facing prose. Never infer which card to rename among indistinguishable unnamed cards. '
          'The native payment contract encrypts and persists CVC too; the private form discloses this. Retain saved handle for '
          'secure_entry_card_fill. Reusable cards remain until explicitly requested deletion, not automatic checkout cleanup. Bound cards retain explicit cleanup after verifying checkout outcome. Link remains available separately. '
-         'Photon, Discord, or Telegram DM only (Discord/Telegram synthetic-tested; live verification pending). Does not sign in. For verification codes choose secure_entry_otp_fill or the existing browser_vault action=enter_code WITHOUT a handle before prompting; this request tool does not collect codes. '
+         'Authenticated originating DM only. For an additional ordinary DM on supported Hermes versions, the plugin sends the form privately itself and returns metadata only. Does not sign in. For verification codes choose secure_entry_otp_fill or the existing browser_vault action=enter_code WITHOUT a handle before prompting; this request tool does not collect codes. '
          'Update, transient sign-in and save-and-sign-in '
          'remain unsupported. Never pass credentials or codes in tool arguments.',
          {'operation': {'type':'string', 'enum':['add_login','add_card','add_reusable_card','rename_reusable_card','update_login','sign_in_once','save_and_sign_in','verification_code']},
           'handle': {'type':'string','description':'Only for rename_reusable_card: exact native handle of the reusable card explicitly selected by the user. Never guess.'},
           'origin': {'type':'string','description':'Required exact HTTPS website origin for add_login/add_card. Omit for add_reusable_card and rename_reusable_card.'}},
          ['operation']),
-        ('secure_entry_status', service.status, 'Read metadata-only request status in the same originating Photon, Discord, or Telegram DM session.',
+        ('secure_entry_status', service.status, 'Read metadata-only request status in the same authenticated originating DM session.',
          {'request_id':{'type':'string'}}, ['request_id']),
-        ('secure_entry_cancel', service.cancel, 'Cancel a pending secure-entry request in the same originating Photon, Discord, or Telegram DM session.',
+        ('secure_entry_cancel', service.cancel, 'Cancel a pending secure-entry request in the same authenticated originating DM session.',
          {'request_id':{'type':'string'}}, ['request_id']),
     ]
     for name, handler, description, properties, required in definitions:

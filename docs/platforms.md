@@ -1,7 +1,9 @@
 # Platform scope and verification
 
-Secure Entry supports **Photon, Discord and Telegram DMs**, plus the narrow
-**Telegram topic → requester DM native OTP/list/unlock bridge**. It is not an
+Secure Entry keeps its **Photon, Discord and Telegram DM** routes and the narrow
+**Telegram topic → requester DM native OTP/list/unlock bridge**. On stock Hermes
+**1.1.1**, it also accepts ordinary inbound DMs with a matching native receiving
+adapter. No Secure Entry API is required on that adapter. It is not an
 all-platform prompt provider. Hermes must authenticate and authorize the source;
 platform, home/profile, chat type, chat/sender and session identity come from native
 task-local context, never model arguments or process-environment fallback.
@@ -13,8 +15,9 @@ task-local context, never model arguments or process-environment fallback.
 | Photon DM | Supported; native-store/owner tests | Synthetic native callback/lifecycle tests | Native DM target and gateway-loop adapter | Historical operator verification of add-login, OTP and authenticated page on 0.2.1; not revalidation of this candidate |
 | Discord DM | Supported; native-store/owner tests | Synthetic native callback/lifecycle tests | Native numeric channel resolution, egress guard and REST sender; synthetic network in tests | Historical operator-reported verification on 0.3.0 with patched core; not stock-core/all-site coverage |
 | Telegram DM | Supported; native-store/owner tests | Synthetic native callback/lifecycle tests | Native numeric chat resolution, egress guard and one-shot sender; synthetic network in tests | Separate DM-originated live login is not established by the topic result |
+| Other ordinary DM on stock Hermes 1.1.1 | Synthetic authenticated gateway/card-form/status/cancel acceptance with an otherwise unknown adapter | Uses the existing callback and broker path; unfamiliar-adapter browser fill not independently established | Live ingress adapter, exact DM only; metadata-only tool result | No external messenger/site or physical-device claim |
 | Authorized Telegram group topic with identified human sender | Refused by plugin tools | Native `enter_code` without a handle, `list`, `unlock` only | Private DM to the authenticated sender; non-mirroring single attempt | Operator reported topic → private web link → native fill → confirmed login; not comprehensive or exact-candidate validation |
-| Other group/channel/thread contexts, bot/anonymous/channel senders, unknown transports, cron/API/headless/delegated contexts | Refused | No bridge admission | No bridge prompt delivery | Not supported by this bridge |
+| Other groups/channels, unresolved/shared relay routes, bot/anonymous/channel senders, cron/API/headless/delegated contexts | Unavailable | No generic private form delivery | No group or home-channel fallback | Not supported by this bridge |
 
 This table describes **plugin admission**, not a replacement for the native policy
 of other browser-vault actions. `list` returns native metadata to the originating
@@ -76,9 +79,44 @@ uses private APIs; passing on these tags does not establish future compatibility
   relay-fronted refusal tests do not establish successful connector-only relay
   delivery. Egress authorization is not bypassed.
 
-Slack, Signal, WhatsApp, Matrix and other transports are not added merely because
-native send adapters exist; their identity, routing and callback contracts are
-not established by this contribution.
+### Additional ordinary DMs (Hermes 1.1.1)
+
+The extra route is scoped to the exact inspected stock Hermes release
+(`4f19896848cf7d09d934ec99c12f1c2e6c7de6ec`). The existing plugin compatibility
+manifest and the established routes on older versions are unchanged. The plugin
+checks the native post-authentication turn event against the task-local DM,
+participant, profile and session binding. It uses the receiving adapter and the
+gateway's thread-routing metadata. The default `send_private_notice` is ordinary
+`send`, which is safe here only because the original destination is a DM. The
+plugin does not use a guessed receiver, a home channel, or the generic standalone
+sender's transcript mirroring. It never returns this DM's form URL in the tool
+result. The destination messaging service and its adapter still receive the
+private notice; the app cannot control the service's retention or link forwarding.
+
+The opt-in `tests/stock_dm_acceptance.py --browser` fixture runs an unmodified
+stock gateway and an ordinary registered network adapter, uses a disposable
+encrypted vault and Chrome profile, and replaces the external model with a
+loopback provider. The fixture checks actual gateway tool dispatch, one-use form
+submission, rejection of a different DM owner, cancellation and no capability URL
+in tool/model output or persisted gateway logs/transcripts.
+
+### Authenticated app clients are not ordinary DMs
+
+Hermes 1.1.1's `register_sdk_http_route` authorizes the API-server key, not the
+caller, originating GUI connection or active native turn. The route handler sees
+method/path/params/query/body/content type, not an authenticated GUI binding.
+The acceptance fixture checks the real route rejects a wrong key and a valid key
+still leaves the handler without task-local turn identity. An asserted session ID
+in the body cannot supply that proof.
+
+The stock GUI `register_rpc` gate authorizes session control but passes a session
+ID, not the authenticated WebSocket or active admission, to the plugin handler.
+`request_client` is non-replayed but may select a different attached viewer;
+`emit_to_session` broadcasts to viewers and goes into session replay. Neither is a
+targeted broker-capability delivery primitive. The native vault GUI requests are
+limited to unlock, save-login and code, not arbitrary broker forms. Client names,
+surface labels and presented IDs do not resolve this boundary. No generic HTTP
+form notice/status/cancel route or app control is registered by this change.
 
 ## Test evidence and activation
 

@@ -2,7 +2,9 @@
 
 **Private credential entry over your own Tailscale network, with links delivered by DM.**
 
-Photon, Discord and Telegram DMs are supported. A narrow native OTP/list/unlock
+Photon, Discord and Telegram DMs are supported. Stock Hermes 1.1.1 also admits
+[other authenticated ordinary DMs with a matching native adapter](docs/platforms.md#additional-ordinary-dms-hermes-111).
+A narrow native OTP/list/unlock
 bridge also admits authorized Telegram group topics, sending private-entry links
 only to the requesting human's DM while the original topic's browser task continues.
 Standalone login/card entry, payment, card removal and plugin status/cancel tools
@@ -125,7 +127,7 @@ unchanged. Atomic update, sign-in-once and save-and-sign-in remain unsupported.
 
 ## What works
 
-- `secure_entry_request(operation="add_login", origin="https://example.com")` in an originating Photon, Discord, or Telegram **DM** creates a ten-minute, 256-bit bearer link. Return that link only in that conversation.
+- `secure_entry_request(operation="add_login", origin="https://example.com")` in a supported originating **DM** creates a ten-minute, 256-bit bearer link. If the established Photon, Discord or Telegram workflow returns the link, send it only in that conversation. In other admitted ordinary DMs the plugin delivers it directly; the tool returns metadata, not the link.
 - The page explicitly names the exact website origin and says it will save a **new** native vault item, not sign in. The username is visible metadata; the password is not returned to the tool/model.
 - On submission, the native `VaultStore.add_item` encrypts the login. The plugin reads back metadata only before reporting `saved`. If the native write outcome cannot be verified, `commit_unknown` preserves returned handle metadata when available: inspect the vault before retrying to avoid duplicates.
 - `secure_entry_status(request_id)` and `secure_entry_cancel(request_id)` require the same home, platform, sender, chat, session key, and session ID. Delivered lifecycle stop/reset/abnormal-end hooks and plugin unload cancel pending entries; normal turn completion preserves the delivered link. **Idle `/stop` does not reliably revoke a delivered link**: the host emits no stop lifecycle hook when no agent is running. Use the form's **Cancel** button or `secure_entry_cancel(request_id)` in the originating session. Do not rely on idle `/stop`.

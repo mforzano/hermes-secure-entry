@@ -20,6 +20,72 @@ class MissingSessionBinding(ValueError):
     pass
 
 
+LEGACY_DM = frozenset(('photon', 'discord', 'telegram'))
+
+
+def ordinary_dm_source(bound):
+    """Read the stock 1.1.1 gateway's current inbound event, never a supplied destination."""
+    from hermes_cli.plugins_manifest import running_hermes_version
+    if running_hermes_version() != '1.1.1':
+        raise MissingSessionBinding('Ordinary DM binding unavailable on this Hermes version')
+    from gateway.platforms.event import MessageEvent
+    from gateway.session_context import _SESSION_TURN_EVENT, bound_session_env
+    from agent.turn_facade import detached_fork_origin
+    event = _SESSION_TURN_EVENT.get()
+    source = getattr(event, 'source', None)
+    actor = bound_session_env('HERMES_SESSION_ACTOR_ID')
+    if (not isinstance(event, MessageEvent) or event.internal or event.inherit_channel_pin
+            or detached_fork_origin() or event.turn_origin() is not None
+            or event.voice_consult or getattr(source, 'is_bot', False)
+            or (actor and actor != bound.user_id)
+            or (getattr(getattr(source, 'platform', None), 'value', ''),
+                getattr(source, 'chat_type', ''), str(getattr(source, 'chat_id', '')),
+                str(getattr(source, 'user_id', ''))) !=
+               (bound.platform, 'dm', bound.chat_id, bound.user_id)):
+        raise MissingSessionBinding('No authenticated originating ordinary DM')
+    return source
+
+
+def deliver_ordinary_dm(bound, message):
+    """Use the receiving adapter, with the original source; no mirror or cross-chat sender."""
+    import asyncio
+    from gateway.run import _gateway_runner_ref
+    runner = _gateway_runner_ref()
+    loop = getattr(runner, '_gateway_loop', None)
+    if loop is None or not loop.is_running() or not getattr(runner, '_running', False):
+        return False
+    try:
+        if asyncio.get_running_loop() is loop:
+            return False  # This blocking entry point belongs to a tool worker.
+    except RuntimeError:
+        pass
+    source = ordinary_dm_source(bound)
+
+    async def send():
+        if ordinary_dm_source(bound) is not source:
+            return False
+        adapter = runner._intake_adapter_for(source)
+        if getattr(adapter, 'platform', None) is not source.platform:
+            # A shared relay adapter has a different logical platform. Its generic send
+            # can route by a mutable chat-ID cache, not by this exact incoming platform.
+            return False
+        metadata = {**(runner._thread_metadata_for_source(source) or {}), '_interim_send': True}
+        result = await adapter.send_private_notice(bound.chat_id, bound.user_id, message, metadata=metadata)
+        return getattr(result, 'success', False) is True
+
+    coro = send()
+    try:
+        future = asyncio.run_coroutine_threadsafe(coro, loop)
+    except RuntimeError:
+        coro.close()
+        return False
+    try:
+        return future.result(timeout=30)
+    except Exception:
+        future.cancel()  # Do not retry an uncertain send or report an exception carrying the URL.
+        return False
+
+
 def approval_wait_module():
     """Resolve the host's own wait ledger, never substitute a clock or consent."""
     try:
@@ -73,7 +139,7 @@ def owner(expected_home, *, allow_telegram_topic=False, task_id=''):
     values = tuple(get_session_env('HERMES_SESSION_' + key, '') for key in
                    ('PLATFORM', 'CHAT_TYPE', 'CHAT_ID', 'USER_ID', 'KEY', 'ID'))
     topic = allow_telegram_topic and values[:2] == ('telegram', 'group')
-    if (home != str(Path(expected_home).resolve()) or values[0] not in ('photon', 'discord', 'telegram')
+    if (home != str(Path(expected_home).resolve()) or not values[0]
             or (values[1] != 'dm' and not topic)):
         raise ValueError('Secure entry requires a bound supported conversation and matching profile')
     if not values[-1]:
@@ -100,6 +166,8 @@ def owner(expected_home, *, allow_telegram_topic=False, task_id=''):
     if topic:
         from .telegram_topic import validate_topic
         validate_topic(bound)
+    elif bound.platform not in LEGACY_DM:
+        ordinary_dm_source(bound)
     return bound
 
 

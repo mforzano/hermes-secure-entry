@@ -1,7 +1,7 @@
 """In-process native prompt bridge. No browser injector or approval overrides."""
 import json
 import threading
-from .native import MissingSessionID, MissingSessionBinding, owner
+from .native import LEGACY_DM, MissingSessionID, MissingSessionBinding, deliver_ordinary_dm, owner
 from .server import Server
 
 
@@ -160,9 +160,11 @@ class Bridge:
             if bound.chat_type == 'group':
                 from .telegram_topic import deliver_private
                 sent = deliver_private(bound, message)
-            else:
+            elif bound.platform in LEGACY_DM:
                 sent = self.dispatch('send_message', {'action': 'send',
                     'target': bound.platform + ':' + bound.chat_id, 'message': message})
+            else:
+                sent = {'success': deliver_ordinary_dm(bound, message)}
             sent = json.loads(sent) if isinstance(sent, str) else sent
             if not isinstance(sent, dict) or sent.get('success') is not True:
                 broker.finish(request.token, 'cancelled')
@@ -177,10 +179,9 @@ class Bridge:
                             broker.finish(request.token, 'cancelled')
                     state = broker.status(request.token)['status']
                     if state == 'received':
-                        # Re-authenticate the exact topic/source after the web wait.
-                        # New topic traffic/profile/auth changes fail closed; never
-                        # hand input to a replacement task or different requester.
-                        if bound.chat_type == 'group' and self.bound_owner({
+                        # Recheck the topic or ordinary DM provenance after the web wait;
+                        # never hand input to a replacement task or different requester.
+                        if (bound.chat_type == 'group' or bound.platform not in LEGACY_DM) and self.bound_owner({
                                 'session_id': bound.session_id, 'task_id': bound.task_id}) != bound:
                             broker.finish(request.token, 'cancelled')
                             return None
